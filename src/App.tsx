@@ -233,7 +233,7 @@ function readCandidate(line: string, sideToMove: 'w' | 'b'): CandidateMove | nul
   }
 }
 
-function analyzeFen(worker: Worker, fen: string, depth: number): Promise<Evaluation> {
+function analyzeFen(worker: Worker, fen: string, depth: number, multiPv = 3): Promise<Evaluation> {
   const position = new Chess(fen)
   const sideToMove = position.turn()
   if (position.isCheckmate()) {
@@ -298,6 +298,7 @@ function analyzeFen(worker: Worker, fen: string, depth: number): Promise<Evaluat
     }
 
     worker.addEventListener('message', handleMessage)
+    worker.postMessage(`setoption name MultiPV value ${multiPv}`)
     worker.postMessage(`position fen ${fen}`)
     worker.postMessage(`go depth ${depth}`)
   })
@@ -371,6 +372,7 @@ function App() {
   const [evaluations, setEvaluations] = useState<Record<number, Evaluation>>({})
   const [analyzing, setAnalyzing] = useState(false)
   const [positionAnalyzing, setPositionAnalyzing] = useState(false)
+  const [showMoreLines, setShowMoreLines] = useState(false)
   const [reviewedDepth, setReviewedDepth] = useState<number | null>(null)
   const [analysisProgress, setAnalysisProgress] = useState({ done: 0, total: 0 })
   const [exploration, setExploration] = useState<Exploration | null>(null)
@@ -507,7 +509,14 @@ function App() {
       const cachedEvaluation = exploration
         ? explorationEvaluations[fen] ?? (positionPly >= 0 ? evaluations[positionPly] : undefined)
         : positionPly >= 0 ? evaluations[positionPly] : undefined
-      if (cachedEvaluation && (cachedEvaluation.mate !== null || cachedEvaluation.depth >= depth)) return
+      const currentTarget = exploration ? fen === exploration.fen : ply === selectedPly
+      const requestedMultiPv = currentTarget && showMoreLines ? 6 : 3
+      const position = new Chess(fen)
+      if (cachedEvaluation && (
+        cachedEvaluation.mate !== null
+        || (position.isDraw())
+        || (cachedEvaluation.depth >= depth && cachedEvaluation.candidates.length >= requestedMultiPv)
+      )) return
       if (!targets.some((target) => target.fen === fen)) targets.push({ fen, ...(positionPly >= 0 && { ply: positionPly }) })
     }
 
@@ -534,7 +543,9 @@ function App() {
           for (const target of targets) {
             if (cancelled || runId !== runIdRef.current) break
             searching = true
-            const evaluation = await analyzeFen(worker, target.fen, depth)
+            const currentTarget = exploration ? target.fen === exploration.fen : target.ply === selectedPly
+            const multiPv = showMoreLines && currentTarget ? 6 : 3
+            const evaluation = await analyzeFen(worker, target.fen, depth, multiPv)
             searching = false
             if (cancelled || runId !== runIdRef.current) break
             if (target.ply !== undefined) mainlineUpdates[target.ply] = evaluation
@@ -564,7 +575,7 @@ function App() {
       }
       setPositionAnalyzing(false)
     }
-  }, [game, selectedPly, exploration, engineStatus, depth, analyzing, evaluations, explorationEvaluations])
+  }, [game, selectedPly, exploration, engineStatus, depth, analyzing, evaluations, explorationEvaluations, showMoreLines])
 
   const moveInsights = useMemo(() => {
     if (!game) return {}
@@ -616,10 +627,12 @@ function App() {
     }
     : undefined
   const boardLabels = currentMove && currentMoveLabel ? { [currentMove.to]: currentMoveLabel } : undefined
-  const topMoves = useMemo(() => (currentEvaluation?.candidates ?? []).slice(0, 3).map((candidate) => {
+  const engineLines = useMemo(() => (currentEvaluation?.candidates ?? []).slice(0, 6).map((candidate) => {
     const move = boardGame.moves({ verbose: true }).find((legalMove) => legalMove.lan === candidate.move)
     return { candidate, san: move?.san ?? candidate.move, pvSan: getPrincipalVariationSan(boardFen, candidate.pv) }
   }), [boardFen, boardGame, currentEvaluation])
+  const topMoves = engineLines.slice(0, 3)
+  const visibleEngineLines = showMoreLines ? engineLines : topMoves
   const opponentReply = currentEvaluation?.candidates[0]
     ? getPrincipalVariationSan(boardFen, currentEvaluation.candidates[0].pv)[1]
     : undefined
@@ -970,11 +983,21 @@ function App() {
 
   return (
     <main className="app-shell">
-      <header className="topbar">
+      <header className={`topbar ${activeView === 'free' || activeView === 'pgn' ? 'has-mode-heading' : ''}`}>
         <a className="brand" href="#home" aria-label="NIKCHESS home" onClick={(event) => { event.preventDefault(); selectView('home') }}>
           <span className="brand-mark">♞</span>
           <span>NIK<span className="brand-light">CHESS</span></span>
         </a>
+        {(activeView === 'free' || activeView === 'pgn') && (
+          <div className="active-mode-heading">
+            <strong>{activeView === 'free' ? 'Open analysis' : 'Analyze your game with PGN'}</strong>
+            <span>
+              {activeView === 'free'
+                ? 'Play either side and get move-by-move Stockfish feedback.'
+                : 'Paste a PGN to review moves and find missed chances.'}
+            </span>
+          </div>
+        )}
         <div className="topbar-actions">
           {activeView !== 'home' && (
             <nav className="mode-nav" aria-label="Analysis modes">
@@ -999,23 +1022,18 @@ function App() {
         </div>
       </header>
 
-      <section className="page-heading">
-        <div>
-          <p className="eyebrow">PRIVATE BY DESIGN · RUNS ON THIS DEVICE</p>
-          <h1>
-            {activeView === 'home' ? 'Your chess, your way.'
-              : activeView === 'free' ? 'Open analysis.'
-                : activeView === 'openings' ? 'Learn chess openings.'
-                  : 'Analyze your game.'}
-          </h1>
-          <p className="subtitle">
-            {activeView === 'home' ? 'Choose a way to explore, review, or learn with your local chess engine.'
-              : activeView === 'free' ? 'Play moves for either side. Stockfish evaluates each position and grades your moves as you go.'
-                : activeView === 'openings' ? 'Browse opening families and load a line to study it with your local Stockfish engine.'
-                  : 'Paste a PGN, replay the moves, and analyze positions with Stockfish running locally in your browser.'}
-          </p>
-        </div>
-      </section>
+      {(activeView === 'home' || activeView === 'openings') && (
+        <section className="page-heading">
+          <div>
+            <h1>{activeView === 'home' ? 'Your chess, your way.' : 'Learn chess openings.'}</h1>
+            <p className="subtitle">
+              {activeView === 'home'
+                ? 'Choose a way to explore, review, or learn with your local chess engine.'
+                : 'Browse opening families and load a line to study it with your local Stockfish engine.'}
+            </p>
+          </div>
+        </section>
+      )}
 
       {activeView === 'home' && (
         <section className="home-options" aria-label="Choose an analysis mode">
@@ -1088,8 +1106,17 @@ function App() {
                 aria-label={currentEvaluation ? `Evaluation: ${formatEvaluation(currentEvaluation)} from White's perspective` : 'No position evaluation yet'}
                 title={currentEvaluation ? `White ${formatEvaluation(currentEvaluation)}` : 'Analyze a position to see its evaluation'}
               >
-                <span className="evaluation-black" style={{ height: `${100 - whiteShare}%` }} />
-                <span className="evaluation-white" style={{ height: `${whiteShare}%` }} />
+                {boardOrientation === 'white' ? (
+                  <>
+                    <span className="evaluation-black" style={{ height: `${100 - whiteShare}%` }} />
+                    <span className="evaluation-white" style={{ height: `${whiteShare}%` }} />
+                  </>
+                ) : (
+                  <>
+                    <span className="evaluation-white" style={{ height: `${whiteShare}%` }} />
+                    <span className="evaluation-black" style={{ height: `${100 - whiteShare}%` }} />
+                  </>
+                )}
               </div>
             </div>
             <div className="board-frame">
@@ -1181,38 +1208,51 @@ function App() {
               <span className="section-label">TOP ENGINE LINES</span>
               <span className="muted">{currentEvaluation ? `depth ${currentEvaluation.depth}` : positionAnalyzing ? 'Analyzing…' : 'Waiting for evaluation'}</span>
             </div>
-            {topMoves.length > 0 ? (
-              <div className="top-lines">
-                {topMoves.map(({ candidate, san, pvSan }, index) => (
+            <div className="top-lines">
+              {Array.from({ length: showMoreLines ? 6 : 3 }, (_, index) => {
+                const line = visibleEngineLines[index]
+                return (
                   <button
                     type="button"
-                    className="top-line"
-                    key={`${candidate.move}-${index}`}
-                    onClick={() => handleSuggestedMove(candidate.move)}
-                    disabled={analyzing || positionAnalyzing || Boolean(exploration && boardSide !== currentEvaluation?.sideToMove)}
-                    title="Play this engine move on the board"
+                    className={`top-line ${line ? '' : 'top-line-placeholder'}`}
+                    key={index}
+                    onClick={() => line && handleSuggestedMove(line.candidate.move)}
+                    disabled={!line || analyzing || positionAnalyzing || Boolean(exploration && boardSide !== currentEvaluation?.sideToMove)}
+                    title={line ? 'Play this engine move on the board' : 'Engine line is being evaluated'}
                   >
                     <span className={`line-rank line-rank-${index + 1}`}>{index + 1}</span>
-                    <strong>{san}</strong>
-                    <span className="line-score">{formatCandidateScore(candidate)}</span>
-                    <span className="line-pv">{pvSan.slice(1, 5).join(' ')}</span>
+                    <strong>{line?.san ?? '—'}</strong>
+                    <span className="line-score">{line ? formatCandidateScore(line.candidate) : '—'}</span>
+                    <span className="line-pv">{line?.pvSan.slice(1, 5).join(' ') ?? ' '}</span>
                   </button>
-                ))}
-              </div>
-            ) : (
+                )
+              })}
+            </div>
+            <button
+              type="button"
+              className="next-lines-button"
+              onClick={() => setShowMoreLines((showing) => !showing)}
+              disabled={!game || engineStatus !== 'ready' || analyzing || positionAnalyzing}
+              aria-expanded={showMoreLines}
+            >
+              {showMoreLines ? 'Show top 3 moves' : 'Click here for next best moves'}
+            </button>
+            {!currentEvaluation && (
               <p className="empty-lines">
-                {positionAnalyzing ? 'Stockfish is evaluating this position…' : game ? 'Waiting for Stockfish to evaluate this position.' : 'Paste a PGN to see the played moves and engine lines.'}
+                {positionAnalyzing ? 'Stockfish is evaluating this position…' : game ? 'Waiting for Stockfish to evaluate this position.' : 'Paste a PGN to see engine lines.'}
               </p>
             )}
           </section>
 
-          {opponentReply && (
-            <div className="opponent-reply">
-              <span className="section-label">{currentEvaluation?.sideToMove === 'w' ? 'BLACK' : 'WHITE'} BEST PREDICTED REPLY</span>
-              <strong>{opponentReply}</strong>
-              <span>This is the engine’s likely reply, not necessarily a forced tactical threat.</span>
-            </div>
-          )}
+          <div className="opponent-reply">
+            <span className="section-label">{currentEvaluation?.sideToMove === 'w' ? 'BLACK' : 'WHITE'} BEST PREDICTED REPLY</span>
+            <strong>{opponentReply ?? '—'}</strong>
+            <span>
+              {opponentReply
+                ? 'This is the engine’s likely reply, not necessarily a forced tactical threat.'
+                : positionAnalyzing ? 'Stockfish is analyzing the position.' : 'No predicted reply available.'}
+            </span>
+          </div>
 
           <div className="current-move-quality" aria-live="polite">
             <span className="section-label">PLAYED MOVE QUALITY</span>
@@ -1323,9 +1363,11 @@ function App() {
             <div className="engine-settings-row">
               <div className="engine-depth-info">
                 <p className="card-description">The selected position is analyzed automatically. Full-game review grades each played move. Your PGN stays on this device.</p>
-                <p className="depth-description">
-                  Depth {depth}: {DEPTH_DESCRIPTIONS[depth]} Depth counts search plies (half-moves); higher settings use more local CPU and time. There is no fee, and duration depends on your device and position.
-                </p>
+                <ul className="depth-description">
+                  <li>Depth {depth}: {DEPTH_DESCRIPTIONS[depth]}</li>
+                  <li>Depth counts search plies (half-moves).</li>
+                  <li>Higher depth uses more local CPU and time; runtime depends on your device. No fee.</li>
+                </ul>
               </div>
               <div className="engine-review-controls">
                 <label className="depth-control">
