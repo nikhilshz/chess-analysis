@@ -4,11 +4,14 @@ type AppHeaderProps = {
   activeView: AppView
   engineStatus: EngineStatus
   theme: AppTheme
+  accountLabel: string
+  accountDisabled: boolean
   onSelectView: (view: AppView) => void
   onToggleTheme: () => void
+  onOpenAccount: () => void
 }
 
-export function AppHeader({ activeView, engineStatus, theme, onSelectView, onToggleTheme }: AppHeaderProps) {
+export function AppHeader({ activeView, engineStatus, theme, accountLabel, accountDisabled, onSelectView, onToggleTheme, onOpenAccount }: AppHeaderProps) {
   const hasModeHeading = activeView !== 'home'
   return (
     <header className={`topbar ${hasModeHeading ? 'has-mode-heading' : ''}`}>
@@ -52,6 +55,9 @@ export function AppHeader({ activeView, engineStatus, theme, onSelectView, onTog
             </button>
           ))}
         </nav>
+        <button type="button" className="account-button" onClick={onOpenAccount} disabled={accountDisabled}>
+          {accountLabel}
+        </button>
         <button
           type="button"
           className="theme-toggle"

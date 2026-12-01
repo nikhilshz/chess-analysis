@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Chess, type Square } from 'chess.js'
 import type { Arrow, PromotionPiece } from 'chessiro-canvas'
 import { BoardPanel } from '../features/board/BoardPanel'
 import { PgnImportPanel } from '../features/game/PgnImportPanel'
 import { AppHeader } from '../components/AppHeader'
+import { AccountSyncDialog } from '../features/account/AccountSyncDialog'
+import { useReviewSync } from '../features/account/useReviewSync'
 import { analyzeFen } from '../features/engine/stockfish'
 import { useStockfishEngine } from '../features/engine/useStockfishEngine'
 import {
@@ -32,6 +34,7 @@ import type {
   MoveGrade,
   OpeningEntry,
   ReviewTab,
+  SavedGameAnalysis,
 } from '../features/chess/types'
 import '../styles/App.css'
 
@@ -88,6 +91,7 @@ function App() {
     workerRef,
     reportError: reportEngineError,
   } = useStockfishEngine()
+  const reviewSync = useReviewSync()
   const moveListRef = useRef<HTMLDivElement | null>(null)
   const gradeCursorRef = useRef<Partial<Record<MoveGrade, number>>>({})
   const analysisLoadIdRef = useRef(0)
@@ -318,7 +322,7 @@ function App() {
     setAnalysisProgress({ done: 0, total: 0 })
   }
 
-  function restoreSavedAnalysis(importedGame: ImportedGame) {
+  const restoreSavedAnalysis = useCallback((importedGame: ImportedGame) => {
     const loadId = ++analysisLoadIdRef.current
     if (!importedGame.moves.length) {
       setLoadingSavedAnalysis(false)
@@ -360,7 +364,7 @@ function App() {
       .finally(() => {
         if (loadId === analysisLoadIdRef.current) setLoadingSavedAnalysis(false)
       })
-  }
+  }, [])
 
   function importGame(pgnText = pgn, gameUrl?: string) {
     stopAnalysis()
@@ -394,6 +398,7 @@ function App() {
     setAnalysisProgress({ done: 0, total: plies.length })
     setAnalysisStorageError('')
     let completed = false
+    let completedReviewDepth = depth
 
     try {
       for (let index = 0; index < plies.length; index += 1) {
@@ -412,20 +417,41 @@ function App() {
         if (!hasEveryPosition) {
           setAnalysisStorageError('The full review finished without every position. It was not saved; please run Analyze full game again.')
         } else {
+          const savedReview: SavedGameAnalysis = {
+            id: getAnalysisRecordId(getGameAnalysisSignature(game)),
+            signature: getGameAnalysisSignature(game),
+            depth,
+            savedAt: Date.now(),
+            evaluations: analysisResults,
+          }
+          let savedLocally = false
           try {
-            await saveGameAnalysis({
-              id: getAnalysisRecordId(getGameAnalysisSignature(game)),
-              signature: getGameAnalysisSignature(game),
-              depth,
-              savedAt: Date.now(),
-              evaluations: analysisResults,
-            })
+            await saveGameAnalysis(savedReview)
+            savedLocally = true
             if (runId === runIdRef.current) setSavedAnalysisDepth(depth)
           } catch (cause) {
             if (runId === runIdRef.current) {
               setAnalysisStorageError(cause instanceof Error
                 ? `Review completed but could not be saved locally: ${cause.message}`
                 : 'Review completed but could not be saved locally.')
+            }
+          }
+          if (savedLocally && runId === runIdRef.current) {
+            try {
+              const bestSavedReview = await reviewSync.saveReview(savedReview)
+              if (bestSavedReview && runId === runIdRef.current) {
+                completedReviewDepth = bestSavedReview.depth
+                if (bestSavedReview.savedAt !== savedReview.savedAt || bestSavedReview.depth !== savedReview.depth) {
+                  setEvaluations(bestSavedReview.evaluations)
+                  setSavedAnalysisDepth(bestSavedReview.depth)
+                }
+              }
+            } catch (cause) {
+              if (runId === runIdRef.current) {
+                setAnalysisStorageError(cause instanceof Error
+                  ? `Review is saved in this browser, but cloud sync failed: ${cause.message}`
+                  : 'Review is saved in this browser, but cloud sync failed.')
+              }
             }
           }
         }
@@ -435,7 +461,7 @@ function App() {
     } finally {
       if (runId === runIdRef.current) {
         setAnalyzing(false)
-        if (completed) setReviewedDepth(depth)
+        if (completed) setReviewedDepth(completedReviewDepth)
       }
     }
   }
@@ -673,9 +699,42 @@ function App() {
         activeView={activeView}
         engineStatus={engineStatus}
         theme={theme}
+        accountLabel={reviewSync.authLoading ? 'Loading…' : reviewSync.user
+          ? reviewSync.syncEnabled
+            ? reviewSync.syncStatus === 'error' ? 'Sync error' : reviewSync.syncStatus === 'syncing' ? 'Syncing…' : 'Sync on'
+            : 'Enable sync'
+          : reviewSync.configured ? 'Sign in' : 'Cloud sync'}
+        accountDisabled={reviewSync.authLoading}
         onSelectView={selectView}
         onToggleTheme={() => setTheme((current) => current === 'light' ? 'dark' : 'light')}
+        onOpenAccount={reviewSync.openDialog}
       />
+      {reviewSync.dialogOpen && (
+        <AccountSyncDialog
+          configured={reviewSync.configured}
+          user={reviewSync.user}
+          syncEnabled={reviewSync.syncEnabled}
+          syncStatus={reviewSync.syncStatus}
+          localReviewCount={reviewSync.localReviewCount}
+          error={reviewSync.error}
+          onClose={reviewSync.closeDialog}
+          onSignIn={() => { void reviewSync.signInWithGitHub() }}
+          onEnableSync={() => {
+            void reviewSync.enableSync().then(() => {
+              if (game) restoreSavedAnalysis(game)
+            })
+          }}
+          onSkipSync={reviewSync.skipSync}
+          onSyncNow={() => {
+            void reviewSync.syncNow()
+              .then(() => {
+                if (game) restoreSavedAnalysis(game)
+              })
+              .catch(() => undefined)
+          }}
+          onSignOut={() => { void reviewSync.signOut() }}
+        />
+      )}
       {(activeView === 'home' || activeView === 'openings') && (
         <HomeLanding
           view={activeView}

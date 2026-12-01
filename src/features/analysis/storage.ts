@@ -1,4 +1,4 @@
-import type { ImportedGame, SavedGameAnalysis } from '../chess/types'
+import type { CandidateMove, Evaluation, ImportedGame, SavedGameAnalysis } from '../chess/types'
 
 const DATABASE_NAME = 'nikchess-analysis'
 const DATABASE_VERSION = 1
@@ -16,14 +16,56 @@ export function getAnalysisRecordId(signature: string): string {
   return `game-${(hash >>> 0).toString(16)}`
 }
 
-function isSavedGameAnalysis(value: unknown): value is SavedGameAnalysis {
+export function isSavedGameAnalysis(value: unknown): value is SavedGameAnalysis {
   if (!value || typeof value !== 'object') return false
   const record = value as Partial<SavedGameAnalysis>
-  return typeof record.id === 'string'
-    && typeof record.signature === 'string'
-    && typeof record.depth === 'number'
-    && typeof record.savedAt === 'number'
-    && Boolean(record.evaluations && typeof record.evaluations === 'object')
+  if (
+    typeof record.id !== 'string'
+    || typeof record.signature !== 'string'
+    || record.signature.length === 0
+    || typeof record.depth !== 'number'
+    || !Number.isFinite(record.depth)
+    || record.depth <= 0
+    || typeof record.savedAt !== 'number'
+    || !Number.isFinite(record.savedAt)
+    || !record.evaluations
+    || typeof record.evaluations !== 'object'
+  ) return false
+
+  return Object.entries(record.evaluations).every(([ply, evaluation]) => (
+    /^\d+$/.test(ply) && isEvaluation(evaluation)
+  ))
+}
+
+function isEvaluation(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false
+  const evaluation = value as Partial<Evaluation>
+  return isNullableFiniteNumber(evaluation.centipawns)
+    && isNullableFiniteNumber(evaluation.mate)
+    && typeof evaluation.bestMove === 'string'
+    && typeof evaluation.depth === 'number'
+    && Number.isFinite(evaluation.depth)
+    && (evaluation.sideToMove === 'w' || evaluation.sideToMove === 'b')
+    && Array.isArray(evaluation.candidates)
+    && evaluation.candidates.every(isCandidateMove)
+}
+
+function isCandidateMove(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false
+  const candidate = value as Partial<CandidateMove>
+  return typeof candidate.move === 'string'
+    && isNullableFiniteNumber(candidate.centipawns)
+    && isNullableFiniteNumber(candidate.mate)
+    && typeof candidate.depth === 'number'
+    && Number.isFinite(candidate.depth)
+    && Array.isArray(candidate.pv)
+    && candidate.pv.every((move) => typeof move === 'string')
+    && typeof candidate.multiPv === 'number'
+    && Number.isFinite(candidate.multiPv)
+}
+
+function isNullableFiniteNumber(value: unknown): value is number | null {
+  return value === null || (typeof value === 'number' && Number.isFinite(value))
 }
 
 function openDatabase(): Promise<IDBDatabase> {
@@ -57,6 +99,42 @@ function openDatabase(): Promise<IDBDatabase> {
       if (settled) return
       settled = true
       reject(new Error('Local analysis storage is blocked by another browser tab.'))
+    }
+  })
+}
+
+export async function listSavedGameAnalyses(): Promise<SavedGameAnalysis[]> {
+  const database = await openDatabase()
+  return new Promise((resolve, reject) => {
+    let transaction: IDBTransaction
+    try {
+      transaction = database.transaction(STORE_NAME, 'readonly')
+    } catch (cause) {
+      database.close()
+      reject(cause instanceof Error ? cause : new Error('Could not read saved game analyses.'))
+      return
+    }
+
+    const records: SavedGameAnalysis[] = []
+    const request = transaction.objectStore(STORE_NAME).openCursor()
+    request.onsuccess = () => {
+      const cursor = request.result
+      if (!cursor) return
+      const result: unknown = cursor.value
+      if (isSavedGameAnalysis(result)) records.push(result)
+      cursor.continue()
+    }
+    transaction.oncomplete = () => {
+      database.close()
+      resolve(records)
+    }
+    transaction.onerror = () => {
+      database.close()
+      reject(transaction.error ?? new Error('Could not read saved game analyses.'))
+    }
+    transaction.onabort = () => {
+      database.close()
+      reject(transaction.error ?? new Error('Reading saved game analyses was aborted.'))
     }
   })
 }
