@@ -904,7 +904,7 @@
 .review-move-navigation {
   display: grid;
   flex: 0 0 auto;
-  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
   padding: 8px 12px;
 }
 

@@ -168,6 +168,46 @@ export function ReviewPanel({ activeReviewTab, setActiveReviewTab, engine, moves
 
   return (
         <aside className="review-panel">
+          <div className="review-move-navigation" aria-label="Move navigation">
+            <div className="review-navigation-buttons">
+              <button
+                type="button"
+                className="review-navigation-button"
+                onClick={moves.onFirst}
+                disabled={!game || (!exploration && selectedPly === 0)}
+                aria-label="First move"
+              >
+                |‹
+              </button>
+              <button
+                type="button"
+                className="review-navigation-button"
+                onClick={moves.onPrevious}
+                disabled={!game || (!exploration && selectedPly === 0)}
+                aria-label="Previous move"
+              >
+                ‹
+              </button>
+              <button
+                type="button"
+                className="review-navigation-button"
+                onClick={moves.onNext}
+                disabled={!game || (!exploration && selectedPly >= (game?.moves.length ?? 0))}
+                aria-label="Next move"
+              >
+                ›
+              </button>
+              <button
+                type="button"
+                className="review-navigation-button"
+                onClick={moves.onLast}
+                disabled={!game || (!exploration && selectedPly >= (game?.moves.length ?? 0))}
+                aria-label="Last move"
+              >
+                ›|
+              </button>
+            </div>
+          </div>
           <nav className="review-tabs" aria-label="Game review sections">
             {([
               ['moves', 'MOVES'],
@@ -476,47 +516,6 @@ export function ReviewPanel({ activeReviewTab, setActiveReviewTab, engine, moves
               <p className="empty-lines">Load a PGN to see accuracy for both players.</p>
             )}
           </section>
-
-          <div className="review-move-navigation" aria-label="Move navigation">
-            <div className="review-navigation-buttons">
-              <button
-                type="button"
-                className="review-navigation-button"
-                onClick={moves.onFirst}
-                disabled={!game || (!exploration && selectedPly === 0)}
-                aria-label="First move"
-              >
-                |‹
-              </button>
-              <button
-                type="button"
-                className="review-navigation-button"
-                onClick={moves.onPrevious}
-                disabled={!game || (!exploration && selectedPly === 0)}
-                aria-label="Previous move"
-              >
-                ‹
-              </button>
-              <button
-                type="button"
-                className="review-navigation-button"
-                onClick={moves.onNext}
-                disabled={!game || (!exploration && selectedPly >= (game?.moves.length ?? 0))}
-                aria-label="Next move"
-              >
-                ›
-              </button>
-              <button
-                type="button"
-                className="review-navigation-button"
-                onClick={moves.onLast}
-                disabled={!game || (!exploration && selectedPly >= (game?.moves.length ?? 0))}
-                aria-label="Last move"
-              >
-                ›|
-              </button>
-            </div>
-          </div>
 
         </aside>
   )
