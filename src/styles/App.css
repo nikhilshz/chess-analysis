@@ -1178,95 +1178,186 @@
   padding-top: 15px;
 }
 
-.accuracy-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-  margin-top: 9px;
-}
-
-.accuracy-grid > div {
-  display: grid;
-  gap: 3px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--surface);
-  padding: 9px;
-}
-
 .accuracy-review-tab .game-results {
   margin-top: 0;
   border-top: 0;
   padding-top: 0;
 }
 
-.accuracy-grid span {
-  color: var(--muted);
-  font-size: 9px;
+.accuracy-results {
+  display: grid;
 }
 
-.accuracy-grid small {
-  color: var(--muted);
-  font-size: 8px;
-  line-height: 1.35;
+.accuracy-trend {
+  margin-bottom: 14px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  padding: 6px;
 }
 
-.accuracy-grid strong {
+.accuracy-trend svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.accuracy-trend-baseline {
+  stroke: var(--line);
+  stroke-width: 2;
+}
+
+.accuracy-trend-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.accuracy-trend-empty {
+  fill: var(--muted);
+  font-size: 13px;
+}
+
+.accuracy-players-row,
+.accuracy-score-row,
+.accuracy-grade-row {
+  display: grid;
+  grid-template-columns: minmax(78px, 1fr) minmax(58px, 0.8fr) 28px minmax(58px, 0.8fr);
+  align-items: center;
+  gap: 8px;
+}
+
+.accuracy-players-row {
+  margin-top: 3px;
+}
+
+.accuracy-row-label {
+  color: var(--text);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.accuracy-player-card {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+}
+
+.accuracy-player-name {
+  max-width: 100%;
+  color: var(--text);
+  font-size: 10px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.accuracy-avatar {
+  display: grid;
+  width: 48px;
+  height: 48px;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 34px;
+  line-height: 1;
+}
+
+.accuracy-avatar-white {
+  border: 2px solid var(--accent);
+}
+
+.accuracy-score-row {
+  margin-top: 9px;
+}
+
+.accuracy-score-cell {
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+}
+
+.accuracy-score-cell strong {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
   color: var(--text);
   font-family: var(--mono);
-  font-size: 15px;
+  font-size: 18px;
+  font-weight: 800;
+  padding: 7px 4px;
+  text-align: center;
+}
+
+.accuracy-score-cell small {
+  color: var(--muted);
+  font-size: 8px;
+}
+
+.accuracy-grade-breakdown {
+  display: grid;
+  gap: 2px;
+  margin-top: 14px;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+
+.accuracy-grade-row {
+  width: 100%;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  font-size: 10px;
+  padding: 5px 4px;
+  text-align: left;
+}
+
+.accuracy-grade-row:hover:not(:disabled) {
+  background: var(--surface);
+}
+
+.accuracy-grade-row:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.accuracy-grade-row strong {
+  font-family: var(--mono);
+  font-size: 13px;
+  text-align: center;
+}
+
+.accuracy-grade-icon {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  justify-self: center;
+  border-radius: 50%;
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 800;
 }
 
 .accuracy-note {
-  margin: 6px 0 0;
+  margin: 9px 0 0;
   color: var(--muted);
   font-size: 9px;
   line-height: 1.5;
 }
 
-.grade-counts {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 4px 10px;
+.accuracy-start-review {
+  width: 100%;
   margin-top: 12px;
-}
-
-.grade-count {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-  font-size: 10px;
-  padding: 3px 0;
-  text-align: left;
-}
-
-.grade-count:hover:not(:disabled) {
-  background: var(--surface);
-  color: var(--text);
-}
-
-.grade-count:disabled {
-  cursor: default;
-  opacity: 0.5;
-}
-
-.grade-count strong {
-  margin-left: auto;
-  color: var(--text);
-  font-family: var(--mono);
-  font-size: 10px;
-}
-
-.grade-dot {
-  width: 7px;
-  height: 7px;
-  flex: 0 0 7px;
-  border-radius: 50%;
 }
 
 .analysis-disclaimer {

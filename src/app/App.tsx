@@ -214,7 +214,6 @@ function App() {
   const {
     moveInsights,
     accuracySummary,
-    gradeCounts,
     currentMoveInsight,
     boardLabels,
     topMoves,
@@ -688,7 +687,7 @@ function App() {
             openOpeningLibrary,
           }}
           moves={{ game, selectedPly, moveListRef, goToPly, evaluations, moveInsights }}
-          accuracy={{ game, whitePlayerName, blackPlayerName, accuracySummary, gradeCounts, navigateToGrade }}
+          accuracy={{ game, whitePlayerName, blackPlayerName, accuracySummary, navigateToGrade }}
         />
 
         <aside className="side-panel">

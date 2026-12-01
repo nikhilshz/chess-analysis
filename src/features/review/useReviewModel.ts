@@ -59,26 +59,22 @@ export function useReviewModel({
       .filter((entry): entry is { move: Move; insight: MoveInsight } => Boolean(entry.insight)) ?? []
     const average = (color: 'w' | 'b') => {
       const side = insights.filter(({ move }) => move.color === color)
+      const gradeCounts = MOVE_GRADES.reduce((result, grade) => {
+        result[grade] = 0
+        return result
+      }, {} as Record<MoveGrade, number>)
+      for (const { insight } of side) gradeCounts[insight.grade] += 1
       return {
         accuracy: side.length ? side.reduce((total, { insight }) => total + insight.accuracy, 0) / side.length : null,
         moves: side.length,
+        gradeCounts,
       }
     }
     return {
       white: average('w'),
       black: average('b'),
-      overall: insights.length ? insights.reduce((sum, { insight }) => sum + insight.accuracy, 0) / insights.length : null,
     }
   }, [game, moveInsights])
-
-  const gradeCounts = useMemo(() => {
-    const counts = MOVE_GRADES.reduce((result, grade) => {
-      result[grade] = 0
-      return result
-    }, {} as Record<MoveGrade, number>)
-    for (const insight of Object.values(moveInsights)) counts[insight.grade] += 1
-    return counts
-  }, [moveInsights])
 
   const currentMoveEvaluations = useMemo(() => {
     if (!currentMove) return { before: undefined, after: undefined }
@@ -208,7 +204,6 @@ export function useReviewModel({
   return {
     moveInsights,
     accuracySummary,
-    gradeCounts,
     currentMoveInsight,
     boardLabels,
     topMoves,

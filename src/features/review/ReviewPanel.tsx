@@ -1,6 +1,6 @@
 import type { Dispatch, RefObject, SetStateAction } from 'react'
 import type { Move } from 'chess.js'
-import { formatCandidateScore, formatEvaluation, GRADE_SYMBOLS, MOVE_GRADES } from '../analysis/scoring'
+import { formatCandidateScore, formatEvaluation, GRADE_COLORS, GRADE_SYMBOLS } from '../analysis/scoring'
 import type {
   CandidateMove,
   EngineStatus,
@@ -22,12 +22,12 @@ type EngineLine = {
 type PlayerAccuracy = {
   accuracy: number | null
   moves: number
+  gradeCounts: Record<MoveGrade, number>
 }
 
 type AccuracySummary = {
   white: PlayerAccuracy
   black: PlayerAccuracy
-  overall: number | null
 }
 
 type EngineReviewProps = {
@@ -68,7 +68,6 @@ type AccuracyReviewProps = {
   whitePlayerName: string
   blackPlayerName: string
   accuracySummary: AccuracySummary
-  gradeCounts: Record<MoveGrade, number>
   navigateToGrade: (grade: MoveGrade) => void
 }
 
@@ -80,6 +79,60 @@ type ReviewPanelProps = {
   accuracy: AccuracyReviewProps
 }
 
+const ACCURACY_GRADE_ORDER: MoveGrade[] = [
+  'Brilliant', 'Great', 'Book', 'Best', 'Excellent', 'Good', 'Inaccuracy', 'Mistake', 'Blunder',
+]
+
+function EvaluationTrend({
+  game,
+  evaluations,
+  moveInsights,
+}: {
+  game: ImportedGame
+  evaluations: Record<number, Evaluation>
+  moveInsights: Record<number, MoveInsight>
+}) {
+  const maxScore = 500
+  const positionsCount = Math.max(game.positions.length - 1, 1)
+  const points = game.positions.flatMap((_, ply) => {
+    const evaluation = evaluations[ply]
+    if (!evaluation) return []
+    const centipawns = evaluation.mate === null
+      ? evaluation.centipawns
+      : Math.sign(evaluation.mate) * maxScore
+    if (centipawns === null) return []
+    const score = Math.max(-maxScore, Math.min(maxScore, centipawns))
+    return [{
+      ply,
+      x: 8 + (ply / positionsCount) * 584,
+      y: 56 - (score / maxScore) * 48,
+      color: moveInsights[ply] ? GRADE_COLORS[moveInsights[ply].grade] : 'var(--muted)',
+    }]
+  })
+
+  return (
+    <div className="accuracy-trend">
+      <svg viewBox="0 0 600 112" role="img" aria-label="Evaluation through the game, with White's advantage above the center line">
+        <line x1="8" y1="56" x2="592" y2="56" className="accuracy-trend-baseline" />
+        {points.length > 1 && (
+          <polyline
+            points={points.map(({ x, y }) => `${x},${y}`).join(' ')}
+            className="accuracy-trend-line"
+          />
+        )}
+        {points.map(({ ply, x, y, color }) => (
+          <circle key={ply} cx={x} cy={y} r="4" fill={color} />
+        ))}
+        {!points.length && (
+          <text x="300" y="60" textAnchor="middle" className="accuracy-trend-empty">
+            Analyze the full game to see evaluation
+          </text>
+        )}
+      </svg>
+    </div>
+  )
+}
+
 export function ReviewPanel({ activeReviewTab, setActiveReviewTab, engine, moves, accuracy }: ReviewPanelProps) {
   const {
     game, visibleEngineLines, positionAnalyzing,
@@ -89,7 +142,7 @@ export function ReviewPanel({ activeReviewTab, setActiveReviewTab, engine, moves
     bestMoveExplanation, completedOpening, openOpeningLibrary,
   } = engine
   const { selectedPly, moveListRef, goToPly, evaluations, moveInsights } = moves
-  const { accuracySummary, gradeCounts, navigateToGrade } = accuracy
+  const { accuracySummary, navigateToGrade } = accuracy
   return (
         <aside className="review-panel">
           <nav className="review-tabs" aria-label="Game review sections">
@@ -243,36 +296,60 @@ export function ReviewPanel({ activeReviewTab, setActiveReviewTab, engine, moves
 
           <section className="review-tab-content accuracy-review-tab" hidden={activeReviewTab !== 'accuracy'}>
             {game ? (
-              <div className="game-results">
-                <span className="section-label">ACCURACY BY PLAYER</span>
-                <p className="accuracy-note">White and Black are scored separately from their own analyzed moves.</p>
-                <div className="accuracy-grid">
-                  <div>
-                    <span>{whitePlayerName}</span>
-                    <strong>{accuracySummary.white.accuracy === null ? '—' : `${accuracySummary.white.accuracy.toFixed(1)}%`}</strong>
-                    <small>{accuracySummary.white.moves} analyzed moves</small>
+              <div className="game-results accuracy-results">
+                <EvaluationTrend game={game} evaluations={evaluations} moveInsights={moveInsights} />
+                <div className="accuracy-players-row">
+                  <span className="accuracy-row-label">Players</span>
+                  <div className="accuracy-player-card">
+                    <span className="accuracy-player-name">{whitePlayerName}</span>
+                    <span className="accuracy-avatar" aria-hidden="true">♙</span>
                   </div>
-                  <div>
-                    <span>{blackPlayerName}</span>
-                    <strong>{accuracySummary.black.accuracy === null ? '—' : `${accuracySummary.black.accuracy.toFixed(1)}%`}</strong>
-                    <small>{accuracySummary.black.moves} analyzed moves</small>
-                  </div>
-                  <div>
-                    <span>Game average</span>
-                    <strong>{accuracySummary.overall === null ? '—' : `${accuracySummary.overall.toFixed(1)}%`}</strong>
-                    <small>{accuracySummary.white.moves + accuracySummary.black.moves} analyzed moves</small>
+                  <span aria-hidden="true" />
+                  <div className="accuracy-player-card">
+                    <span className="accuracy-player-name">{blackPlayerName}</span>
+                    <span className="accuracy-avatar" aria-hidden="true">♟</span>
                   </div>
                 </div>
-                <div className="grade-counts">
-                  {MOVE_GRADES.map((grade) => (
-                    <button className="grade-count" key={grade} onClick={() => navigateToGrade(grade)} disabled={gradeCounts[grade] === 0}>
-                      <span className={`grade-dot grade-${grade.toLowerCase()}`} />
+                <div className="accuracy-score-row">
+                  <span className="accuracy-row-label">Accuracy</span>
+                  <div className="accuracy-score-cell">
+                    <strong>{accuracySummary.white.accuracy === null ? '—' : accuracySummary.white.accuracy.toFixed(1)}</strong>
+                    <small>{accuracySummary.white.moves} moves</small>
+                  </div>
+                  <span aria-hidden="true" />
+                  <div className="accuracy-score-cell">
+                    <strong>{accuracySummary.black.accuracy === null ? '—' : accuracySummary.black.accuracy.toFixed(1)}</strong>
+                    <small>{accuracySummary.black.moves} moves</small>
+                  </div>
+                </div>
+                <div className="accuracy-grade-breakdown" aria-label="Move grades by player">
+                  {ACCURACY_GRADE_ORDER.map((grade) => {
+                    const whiteCount = accuracySummary.white.gradeCounts[grade]
+                    const blackCount = accuracySummary.black.gradeCounts[grade]
+                    return (
+                    <button
+                      className="accuracy-grade-row"
+                      key={grade}
+                      onClick={() => navigateToGrade(grade)}
+                      disabled={whiteCount + blackCount === 0}
+                    >
                       <span>{grade}</span>
-                      <strong>{gradeCounts[grade]}</strong>
+                      <strong style={{ color: GRADE_COLORS[grade] }}>{whiteCount}</strong>
+                      <span className="accuracy-grade-icon" style={{ backgroundColor: GRADE_COLORS[grade] }}>
+                        {GRADE_SYMBOLS[grade]}
+                      </span>
+                      <strong style={{ color: GRADE_COLORS[grade] }}>{blackCount}</strong>
                     </button>
-                  ))}
+                    )
+                  })}
                 </div>
+                {!accuracySummary.white.moves && !accuracySummary.black.moves && (
+                  <p className="accuracy-note">Analyze the full game to calculate accuracy and move grades.</p>
+                )}
                 <p className="analysis-disclaimer">Move labels are based on Stockfish evaluation loss. Book labels match a small built-in opening-line set; brilliant moves are heuristic sacrifice detections.</p>
+                <button type="button" className="primary-button accuracy-start-review" onClick={() => setActiveReviewTab('engine')}>
+                  Start review
+                </button>
               </div>
             ) : (
               <p className="empty-lines">Load a PGN to see accuracy for both players.</p>
