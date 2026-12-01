@@ -33,11 +33,6 @@ export type MoveInsight = {
   centipawnLoss: number
 }
 
-export type MoveReference = {
-  label: string
-  plies: number[]
-}
-
 export type SavedGameAnalysis = {
   id: string
   signature: string
@@ -69,10 +64,4 @@ export type OpeningGroup = {
 export type AppView = 'home' | 'free' | 'pgn' | 'openings'
 export type BoardOrientation = 'white' | 'black'
 export type AppTheme = 'light' | 'dark'
-export type ReviewTab = 'engine' | 'moves' | 'accuracy' | 'chat'
-
-export type ChatMessage = {
-  id: number
-  role: 'assistant' | 'user'
-  content: string
-}
+export type ReviewTab = 'engine' | 'moves' | 'accuracy'

@@ -72,7 +72,7 @@ export function analyzeFen(
       mate: null,
       bestMove: '',
       depth: 0,
-      sideToMove: fen.split(' ')[1] === 'b' ? 'b' : 'w',
+      sideToMove,
       candidates: [],
     }
     const candidates = new Map<number, CandidateMove>()

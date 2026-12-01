@@ -1,4 +1,4 @@
-import { Chess, type Move } from 'chess.js'
+import type { Move } from 'chess.js'
 import type { CandidateMove, Evaluation, MoveGrade, MoveInsight } from '../chess/types'
 
 export const MOVE_GRADES: MoveGrade[] = ['Book', 'Brilliant', 'Great', 'Best', 'Excellent', 'Good', 'Inaccuracy', 'Mistake', 'Blunder']
@@ -39,15 +39,6 @@ const OPENING_BOOK_LINES = [
   'c2c4 e7e5 b1c3 g8f6 g1f3 b8c6',
 ]
 
-const PIECE_NAMES: Record<string, string> = {
-  p: 'pawn',
-  n: 'knight',
-  b: 'bishop',
-  r: 'rook',
-  q: 'queen',
-  k: 'king',
-}
-
 export function formatEvaluation(evaluation: Evaluation | undefined): string {
   if (!evaluation) return '—'
   if (evaluation.mate !== null) {
@@ -76,16 +67,16 @@ export function describeEvaluationSwing(
 ): string | null {
   if (!before || !after) return null
   const player = color === 'w' ? 'White' : 'Black'
-  const beforeScore = formatEvaluationForSide(before, color)
-  const afterScore = formatEvaluationForSide(after, color)
   if (before.mate !== null || after.mate !== null || before.centipawns === null || after.centipawns === null) {
-    return `${player}'s evaluation changed from ${beforeScore} to ${afterScore}.`
+    return `Stockfish's assessment shifted sharply for ${player}.`
   }
 
   const swing = ((after.centipawns - before.centipawns) * (color === 'w' ? 1 : -1)) / 100
-  const signedSwing = `${swing > 0 ? '+' : swing < 0 ? '−' : ''}${Math.abs(swing).toFixed(2)}`
-  const direction = swing > 0 ? 'improved' : swing < 0 ? 'fell' : 'stayed level'
-  return `${player}'s evaluation ${direction}: ${beforeScore} → ${afterScore} (${signedSwing} pawns for ${player}).`
+  if (Math.abs(swing) < 0.05) return `Stockfish's assessment of ${player}'s position stayed roughly level.`
+
+  const degree = Math.abs(swing) < 0.2 ? 'slightly' : Math.abs(swing) < 0.5 ? 'clearly' : 'substantially'
+  const direction = swing > 0 ? 'improved' : 'worsened'
+  return `Stockfish's assessment of ${player}'s position ${direction} ${degree}.`
 }
 
 export function formatCandidateScore(candidate: CandidateMove): string {
@@ -97,51 +88,6 @@ export function formatCandidateScore(candidate: CandidateMove): string {
     sideToMove: 'w',
     candidates: [],
   })
-}
-
-export function describeMoveTactic(san: string): string {
-  if (san.includes('#')) return 'It delivers checkmate.'
-  if (san.includes('+')) return 'It starts with check.'
-  if (san.includes('x')) return 'It starts with a capture.'
-  if (san === 'O-O' || san === 'O-O-O') return 'It castles to improve king safety.'
-  return 'There is no immediate check or capture; the engine prefers the resulting position.'
-}
-
-export function describePlayedMove(move: Move): string {
-  const details: string[] = []
-  if (move.san.includes('#')) details.push('It gives checkmate.')
-  else if (move.san.includes('+')) details.push('It gives check.')
-  if (move.captured) details.push(`It captures a ${PIECE_NAMES[move.captured] ?? 'piece'}.`)
-  if (move.san === 'O-O' || move.san === 'O-O-O') details.push('It castles to improve king safety.')
-  if (move.promotion) details.push(`It promotes to a ${PIECE_NAMES[move.promotion] ?? 'piece'}.`)
-  return details.length ? details.join(' ') : 'It does not give check or capture a piece immediately.'
-}
-
-export function getPositionTactics(fen: string) {
-  const chess = new Chess(fen)
-  const legalMoves = chess.moves({ verbose: true })
-  const weaknesses: string[] = []
-
-  for (const rank of chess.board()) {
-    for (const piece of rank) {
-      if (!piece || piece.type === 'k') continue
-      const attackingColor = piece.color === 'w' ? 'b' : 'w'
-      const attackers = chess.attackers(piece.square, attackingColor).length
-      const defenders = chess.attackers(piece.square, piece.color).length
-      if (attackers > defenders) {
-        const color = piece.color === 'w' ? 'White' : 'Black'
-        const pieceName = PIECE_NAMES[piece.type] ?? 'piece'
-        weaknesses.push(`${color} ${pieceName} on ${piece.square} (${attackers} attackers, ${defenders} defenders)`)
-      }
-    }
-  }
-
-  return {
-    sideToMove: chess.turn(),
-    checks: legalMoves.filter((move) => move.san.includes('+') || move.san.includes('#')).map((move) => move.san),
-    captures: legalMoves.filter((move) => move.captured).map((move) => move.san),
-    weaknesses,
-  }
 }
 
 export function evaluationAsCentipawns(evaluation: Evaluation): number {

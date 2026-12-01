@@ -1,9 +1,8 @@
-import type { Dispatch, FormEvent, RefObject, SetStateAction } from 'react'
+import type { Dispatch, RefObject, SetStateAction } from 'react'
 import type { Move } from 'chess.js'
 import { formatCandidateScore, formatEvaluation, GRADE_SYMBOLS, MOVE_GRADES } from '../analysis/scoring'
 import type {
   CandidateMove,
-  ChatMessage,
   EngineStatus,
   Evaluation,
   Exploration,
@@ -33,11 +32,8 @@ type AccuracySummary = {
 
 type EngineReviewProps = {
   game: ImportedGame | null
-  engineLines: EngineLine[]
   visibleEngineLines: EngineLine[]
   positionAnalyzing: boolean
-  bestMoveDisplay: string
-  bestMoveExplanation: string
   currentEvaluation?: Evaluation
   showMoreLines: boolean
   setShowMoreLines: Dispatch<SetStateAction<boolean>>
@@ -52,6 +48,7 @@ type EngineReviewProps = {
   whitePlayerName: string
   blackPlayerName: string
   playedMoveExplanation: string
+  bestMoveExplanation: string
   gameResultLabel: string | null
   completedOpening: OpeningEntry | null
   openOpeningLibrary: (name?: string) => void
@@ -75,36 +72,24 @@ type AccuracyReviewProps = {
   navigateToGrade: (grade: MoveGrade) => void
 }
 
-type ChatReviewProps = {
-  chatMessagesRef: RefObject<HTMLDivElement | null>
-  chatMessages: ChatMessage[]
-  clearChat: () => void
-  sendChatMessage: (question: string) => void
-  chatInput: string
-  setChatInput: (value: string) => void
-  handleChatSubmit: (event: FormEvent<HTMLFormElement>) => void
-}
-
 type ReviewPanelProps = {
   activeReviewTab: ReviewTab
   setActiveReviewTab: (tab: ReviewTab) => void
   engine: EngineReviewProps
   moves: MovesReviewProps
   accuracy: AccuracyReviewProps
-  chat: ChatReviewProps
 }
 
-export function ReviewPanel({ activeReviewTab, setActiveReviewTab, engine, moves, accuracy, chat }: ReviewPanelProps) {
+export function ReviewPanel({ activeReviewTab, setActiveReviewTab, engine, moves, accuracy }: ReviewPanelProps) {
   const {
-    game, engineLines, visibleEngineLines, positionAnalyzing, bestMoveDisplay, bestMoveExplanation,
+    game, visibleEngineLines, positionAnalyzing,
     currentEvaluation, showMoreLines, setShowMoreLines, handleSuggestedMove, analyzing, exploration,
     boardSide, engineStatus, describeEngineLine, currentMove,
     currentMoveInsight, whitePlayerName, blackPlayerName, playedMoveExplanation, gameResultLabel,
-    completedOpening, openOpeningLibrary,
+    bestMoveExplanation, completedOpening, openOpeningLibrary,
   } = engine
   const { selectedPly, moveListRef, goToPly, evaluations, moveInsights } = moves
   const { accuracySummary, gradeCounts, navigateToGrade } = accuracy
-  const { chatMessagesRef, chatMessages, clearChat, sendChatMessage, chatInput, setChatInput, handleChatSubmit } = chat
   return (
         <aside className="review-panel">
           <nav className="review-tabs" aria-label="Game review sections">
@@ -112,7 +97,6 @@ export function ReviewPanel({ activeReviewTab, setActiveReviewTab, engine, moves
               ['engine', 'Engine analysis'],
               ['moves', 'All moves'],
               ['accuracy', 'Accuracy'],
-              ['chat', 'AI chat'],
             ] as const).map(([tab, label]) => (
               <button
                 type="button"
@@ -127,15 +111,6 @@ export function ReviewPanel({ activeReviewTab, setActiveReviewTab, engine, moves
           </nav>
 
           <section className="review-tab-content engine-review-tab" hidden={activeReviewTab !== 'engine'}>
-            <div className="current-analysis">
-              <div>
-                <span className="section-label">BEST MOVE FOR THIS POSITION</span>
-                <strong className="best-move">{positionAnalyzing && !engineLines.length ? 'Analyzing position…' : bestMoveDisplay}</strong>
-                <span className="analysis-reason">{bestMoveExplanation}</span>
-              </div>
-              <span className="current-analysis-score">{formatEvaluation(currentEvaluation)}</span>
-            </div>
-
             <section className="top-lines-section" aria-label="Top engine lines for this position">
               <div className="list-heading">
                 <span className="section-label">TOP ENGINE LINES FOR THIS POSITION</span>
@@ -144,6 +119,8 @@ export function ReviewPanel({ activeReviewTab, setActiveReviewTab, engine, moves
               <div className="top-lines">
                 {Array.from({ length: showMoreLines ? 6 : 3 }, (_, index) => {
                   const line = visibleEngineLines[index]
+                  const engineLineIndex = index
+                  const lineRank = index + 1
                   return (
                     <button
                       type="button"
@@ -153,11 +130,11 @@ export function ReviewPanel({ activeReviewTab, setActiveReviewTab, engine, moves
                       disabled={!line || analyzing || positionAnalyzing || Boolean(exploration && boardSide !== currentEvaluation?.sideToMove)}
                       title={line ? 'Play this engine move on the board' : 'Engine line is being evaluated'}
                     >
-                      <span className={`line-rank line-rank-${index + 1}`}>{index + 1}</span>
+                      <span className={`line-rank line-rank-${lineRank}`}>{lineRank}</span>
                       <strong>{line?.san ?? '—'}</strong>
                       <span className="line-score">{line ? formatCandidateScore(line.candidate) : '—'}</span>
                       <span className="line-pv">{line?.pvSan.slice(1, 5).join(' ') ?? ' '}</span>
-                      <span className="line-reason">{describeEngineLine(index)}</span>
+                      <span className="line-reason">{describeEngineLine(engineLineIndex)}</span>
                     </button>
                   )
                 })}
@@ -169,7 +146,7 @@ export function ReviewPanel({ activeReviewTab, setActiveReviewTab, engine, moves
                 disabled={!game || engineStatus !== 'ready' || analyzing || positionAnalyzing}
                 aria-expanded={showMoreLines}
               >
-                {showMoreLines ? 'Show top 3 moves' : 'Click here for next best moves'}
+                {showMoreLines ? 'Show top 3 engine lines' : 'Show more engine lines'}
               </button>
             </section>
 
@@ -181,7 +158,7 @@ export function ReviewPanel({ activeReviewTab, setActiveReviewTab, engine, moves
                     <span className={`grade-badge grade-${currentMoveInsight.grade.toLowerCase()}`}>
                       {GRADE_SYMBOLS[currentMoveInsight.grade]} {currentMoveInsight.grade}
                     </span>
-                    <span>{currentMove.color === 'w' ? whitePlayerName : blackPlayerName} played {currentMove.san} · {currentMoveInsight.centipawnLoss} cp loss · {currentMoveInsight.accuracy.toFixed(1)}% move accuracy</span>
+                    <span>{currentMove.color === 'w' ? whitePlayerName : blackPlayerName} played {currentMove.san}</span>
                   </div>
                 ) : (
                   <span className="move-quality-pending">{playedMoveExplanation}</span>
@@ -189,7 +166,18 @@ export function ReviewPanel({ activeReviewTab, setActiveReviewTab, engine, moves
               ) : (
                 <span className="move-quality-pending">{playedMoveExplanation}</span>
               )}
-              {currentMoveInsight && <span className="analysis-reason">{playedMoveExplanation}</span>}
+              {currentMoveInsight && (
+                <div className="move-quality-explanations">
+                  <div className="move-quality-subsection">
+                    <strong>Played move</strong>
+                    <span>{playedMoveExplanation}</span>
+                  </div>
+                  <div className="move-quality-subsection">
+                    <strong>Best move</strong>
+                    <span>{bestMoveExplanation}</span>
+                  </div>
+                </div>
+              )}
             </div>
 
             {gameResultLabel && (
@@ -291,46 +279,6 @@ export function ReviewPanel({ activeReviewTab, setActiveReviewTab, engine, moves
             )}
           </section>
 
-          <section className="review-tab-content chat-review-tab" hidden={activeReviewTab !== 'chat'}>
-            <div className="chat-heading">
-              <div>
-                <span className="section-label">LOCAL ANALYSIS CHAT</span>
-                <p>Answers use this position’s Stockfish lines and game data.</p>
-              </div>
-              <button type="button" className="chat-clear" onClick={clearChat}>Clear</button>
-            </div>
-            <div className="chat-messages" ref={chatMessagesRef} role="log" aria-live="polite" aria-relevant="additions">
-              {chatMessages.map((message) => (
-                <article className={`chat-message ${message.role}`} key={message.id}>
-                  <span>{message.role === 'user' ? 'You' : 'Local assistant'}</span>
-                  <p>{message.content}</p>
-                </article>
-              ))}
-            </div>
-            <div className="chat-suggestions" aria-label="Suggested questions">
-              {[
-                'Why is this move best?',
-                'What is the evaluation?',
-                'What should I watch for?',
-                'Show checks, captures and weaknesses',
-                'Why did the evaluation swing?',
-              ].map((prompt) => (
-                <button type="button" className="chat-suggestion" key={prompt} onClick={() => sendChatMessage(prompt)}>
-                  {prompt}
-                </button>
-              ))}
-            </div>
-            <form className="chat-composer" onSubmit={handleChatSubmit}>
-              <input
-                type="text"
-                value={chatInput}
-                onChange={(event) => setChatInput(event.target.value)}
-                placeholder="Ask about this position…"
-                aria-label="Ask the local chess assistant"
-              />
-              <button type="submit" className="chat-send" disabled={!chatInput.trim()}>Send</button>
-            </form>
-          </section>
         </aside>
   )
 }

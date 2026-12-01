@@ -1,23 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { Chess, type Move, type Square } from 'chess.js'
-import type { Arrow, PromotionPiece, SquareLabel } from 'chessiro-canvas'
+import { Chess, type Square } from 'chess.js'
+import type { Arrow, PromotionPiece } from 'chessiro-canvas'
 import { BoardPanel } from '../features/board/BoardPanel'
 import { PgnImportPanel } from '../features/game/PgnImportPanel'
 import { AppHeader } from '../components/AppHeader'
 import { EngineSettingsPanel } from '../features/engine/EngineSettingsPanel'
 import { analyzeFen } from '../features/engine/stockfish'
+import { useStockfishEngine } from '../features/engine/useStockfishEngine'
 import {
-  describeMoveTactic,
-  describePlayedMove,
-  describeEvaluationSwing,
   evaluationAsCentipawns,
-  formatCandidateScore,
-  formatEvaluation,
-  getMoveInsight,
-  getPositionTactics,
-  GRADE_COLORS,
-  GRADE_SYMBOLS,
-  MOVE_GRADES,
 } from '../features/analysis/scoring'
 import {
   getAnalysisRecordId,
@@ -25,31 +16,22 @@ import {
   loadSavedGameAnalysis,
   saveGameAnalysis,
 } from '../features/analysis/storage'
-import { getPrincipalVariationSan, parsePgn } from '../features/chess/game'
+import { parsePgn } from '../features/chess/game'
 import { HomeLanding } from '../features/home/HomeLanding'
 import { OpeningLibrary } from '../features/openings/OpeningLibrary'
+import { useOpeningCatalog } from '../features/openings/useOpeningCatalog'
 import { ReviewPanel } from '../features/review/ReviewPanel'
-import {
-  getOpeningForMoves,
-  isBlackOpening,
-  OPENING_DATA_FILES,
-  parseOpeningCatalog,
-  POPULAR_OPENING_TERMS,
-} from '../features/openings/catalog'
+import { useReviewModel } from '../features/review/useReviewModel'
+import { getOpeningForMoves } from '../features/openings/catalog'
 import type {
   AppTheme,
   AppView,
   BoardOrientation,
-  ChatMessage,
-  EngineStatus,
   Evaluation,
   Exploration,
   ImportedGame,
   MoveGrade,
-  MoveInsight,
-  MoveReference,
   OpeningEntry,
-  OpeningGroup,
   ReviewTab,
 } from '../features/chess/types'
 import '../styles/App.css'
@@ -66,8 +48,6 @@ function App() {
   const [game, setGame] = useState<ImportedGame | null>(null)
   const [selectedPly, setSelectedPly] = useState(0)
   const [error, setError] = useState('')
-  const [engineStatus, setEngineStatus] = useState<EngineStatus>('loading')
-  const [engineError, setEngineError] = useState('')
   const [depth, setDepth] = useState(12)
   const [evaluations, setEvaluations] = useState<Record<number, Evaluation>>({})
   const [liveEvaluations, setLiveEvaluations] = useState<Record<string, Evaluation>>({})
@@ -84,161 +64,36 @@ function App() {
   const [explorationEvaluations, setExplorationEvaluations] = useState<Record<string, Evaluation>>({})
   const [activeView, setActiveView] = useState<AppView>('home')
   const [activeReviewTab, setActiveReviewTab] = useState<ReviewTab>('engine')
-  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([{
-    id: 0,
-    role: 'assistant',
-    content: 'Ask about a move number, evaluation swing, checks, captures, threats, or weak pieces. I use local Stockfish and game data; no hosted AI service is connected.',
-  }])
-  const [chatInput, setChatInput] = useState('')
   const [openingReturnView, setOpeningReturnView] = useState<AppView>('home')
   const [boardOrientation, setBoardOrientation] = useState<BoardOrientation>('white')
   const [theme, setTheme] = useState<AppTheme>('light')
-  const [openingCatalog, setOpeningCatalog] = useState<OpeningEntry[]>([])
-  const [openingCatalogError, setOpeningCatalogError] = useState('')
-  const [openingSearch, setOpeningSearch] = useState('')
-  const [openingSide, setOpeningSide] = useState<'all' | 'white' | 'black'>('all')
-  const [selectedLibraryOpening, setSelectedLibraryOpening] = useState('')
-  const workerRef = useRef<Worker | null>(null)
+  const {
+    catalog: openingCatalog,
+    catalogError: openingCatalogError,
+    search: openingSearch,
+    setSearch: setOpeningSearch,
+    side: openingSide,
+    setSide: setOpeningSide,
+    selectedOpening: selectedLibraryOpening,
+    setSelectedOpening: setSelectedLibraryOpening,
+    groups: openingGroups,
+    visibleGroups: visibleOpeningGroups,
+    selectedGroup: selectedOpeningGroup,
+  } = useOpeningCatalog()
+  const {
+    status: engineStatus,
+    error: engineError,
+    workerRef,
+    reportError: reportEngineError,
+  } = useStockfishEngine()
   const moveListRef = useRef<HTMLDivElement | null>(null)
-  const chatMessagesRef = useRef<HTMLDivElement | null>(null)
   const gradeCursorRef = useRef<Partial<Record<MoveGrade, number>>>({})
-  const chatMessageIdRef = useRef(1)
   const analysisLoadIdRef = useRef(0)
   const runIdRef = useRef(0)
 
   useEffect(() => {
-    let disposed = false
-    void Promise.all(OPENING_DATA_FILES.map(async (file) => {
-      const response = await fetch(`/openings/${file}`)
-      if (!response.ok) throw new Error(`Could not load the opening catalog file ${file}.`)
-      return response.text()
-    }))
-      .then((files) => {
-        if (!disposed) setOpeningCatalog(parseOpeningCatalog(files))
-      })
-      .catch((cause: unknown) => {
-        if (!disposed) setOpeningCatalogError(cause instanceof Error ? cause.message : 'The opening catalog could not be loaded.')
-      })
-
-    return () => { disposed = true }
-  }, [])
-
-  useEffect(() => {
     document.documentElement.dataset.theme = theme
   }, [theme])
-
-  useEffect(() => {
-    if (activeReviewTab === 'chat' && chatMessagesRef.current) {
-      chatMessagesRef.current.scrollTop = chatMessagesRef.current.scrollHeight
-    }
-  }, [activeReviewTab, chatMessages])
-
-  useEffect(() => {
-    let worker: Worker | null = null
-    let disposed = false
-
-    const startEngine = () => {
-      let engine: Worker
-      try {
-        if (!window.ChessiroSF19) throw new Error('The local Stockfish loader is missing.')
-        engine = window.ChessiroSF19.createWorker({
-          baseUrl: '/engines/sf19/',
-          allowThreads: false,
-          allowRelaxedSimd: false,
-        })
-      } catch (cause) {
-        if (!disposed) {
-          setEngineError(cause instanceof Error ? cause.message : 'Stockfish could not be initialized.')
-          setEngineStatus('error')
-        }
-        return
-      }
-
-      worker = engine
-      if (disposed) {
-        engine.terminate()
-        return
-      }
-
-      workerRef.current = engine
-      engine.onmessage = (event: MessageEvent<string>) => {
-        const line = String(event.data)
-        if (line === 'uciok') {
-          engine.postMessage('setoption name Hash value 64')
-          engine.postMessage('setoption name MultiPV value 3')
-          engine.postMessage('isready')
-        } else if (line === 'readyok') {
-          setEngineStatus('ready')
-        }
-      }
-      engine.onerror = () => {
-        setEngineError('Stockfish could not start. Check that the local WASM files are present and reload the page.')
-        setEngineStatus('error')
-      }
-      engine.postMessage('uci')
-    }
-
-    queueMicrotask(startEngine)
-
-    return () => {
-      disposed = true
-      worker?.postMessage('quit')
-      worker?.terminate()
-      workerRef.current = null
-    }
-  }, [])
-
-  useEffect(() => {
-    const loadId = ++analysisLoadIdRef.current
-    if (!game || !game.moves.length || activeView !== 'pgn' || engineStatus !== 'ready') {
-      return
-    }
-
-    let active = true
-    setLoadingSavedAnalysis(true)
-    void loadSavedGameAnalysis(getGameAnalysisSignature(game))
-      .then((saved) => {
-        if (!active) return
-        if (!saved) {
-          setSavedAnalysisDepth(null)
-          setAnalysisStorageError('')
-          return
-        }
-
-        const complete = saved.depth > 0 && game.positions.every((_, ply) => {
-          const evaluation = saved.evaluations[ply]
-          return Boolean(evaluation && Number.isFinite(evaluation.depth) && Array.isArray(evaluation.candidates))
-        })
-        if (!complete) {
-          setAnalysisStorageError('The saved review is incomplete. Run Analyze full game to create a fresh report.')
-          return
-        }
-
-        setEvaluations(saved.evaluations)
-        setLiveEvaluations({})
-        setReviewedDepth(saved.depth)
-        setSavedAnalysisDepth(saved.depth)
-        setAnalysisStorageError('')
-      })
-      .catch((cause: unknown) => {
-        if (active) {
-          setAnalysisStorageError(cause instanceof Error
-            ? `Could not load saved analysis: ${cause.message}`
-            : 'Could not load saved analysis from this browser.')
-        }
-      })
-      .finally(() => {
-        if (active) setLoadingSavedAnalysis(false)
-      })
-
-    return () => {
-      active = false
-      if (analysisLoadIdRef.current === loadId) {
-        analysisLoadIdRef.current += 1
-        setLoadingSavedAnalysis(false)
-      }
-    }
-  }, [game, activeView, engineStatus])
 
   const currentFen = game?.positions[selectedPly] ?? new Chess().fen()
   const boardFen = exploration?.fen ?? currentFen
@@ -276,13 +131,17 @@ function App() {
     if (!game || !worker || engineStatus !== 'ready' || analyzing || loadingSavedAnalysis) return
 
     const targets: { fen: string; ply?: number }[] = []
+    const getRequestedMultiPv = (fen: string, currentTarget: boolean) => {
+      const desired = currentTarget && showMoreLines ? 6 : 3
+      return Math.min(desired, Math.max(1, new Chess(fen).moves().length))
+    }
     const addTarget = (fen: string, ply?: number) => {
       const positionPly = ply ?? game.positions.indexOf(fen)
       const cachedEvaluation = exploration
         ? explorationEvaluations[fen] ?? (positionPly >= 0 ? evaluations[positionPly] : undefined)
         : positionPly >= 0 ? evaluations[positionPly] : undefined
       const currentTarget = exploration ? fen === exploration.fen : ply === selectedPly
-      const requestedMultiPv = currentTarget && showMoreLines ? 6 : 3
+      const requestedMultiPv = getRequestedMultiPv(fen, currentTarget)
       const position = new Chess(fen)
       if (cachedEvaluation && (
         cachedEvaluation.mate !== null
@@ -316,7 +175,7 @@ function App() {
             if (cancelled || runId !== runIdRef.current) break
             searching = true
             const currentTarget = exploration ? target.fen === exploration.fen : target.ply === selectedPly
-            const multiPv = showMoreLines && currentTarget ? 6 : 3
+            const multiPv = getRequestedMultiPv(target.fen, currentTarget)
             const evaluation = await analyzeFen(worker, target.fen, depth, multiPv, (partial) => {
               setLiveEvaluations((current) => ({ ...current, [target.fen]: partial }))
             })
@@ -326,8 +185,7 @@ function App() {
             if (exploration) variationUpdates[target.fen] = evaluation
           }
         } catch (cause) {
-          setEngineError(cause instanceof Error ? cause.message : 'Position analysis failed.')
-          setEngineStatus('error')
+          reportEngineError(cause, 'Position analysis failed.')
         } finally {
           if (!cancelled && runId === runIdRef.current) {
             if (Object.keys(mainlineUpdates).length) setEvaluations((current) => ({ ...current, ...mainlineUpdates }))
@@ -349,131 +207,37 @@ function App() {
       }
       setPositionAnalyzing(false)
     }
-  }, [game, selectedPly, exploration, engineStatus, depth, analyzing, loadingSavedAnalysis, evaluations, explorationEvaluations, showMoreLines])
+  }, [game, selectedPly, exploration, engineStatus, depth, analyzing, loadingSavedAnalysis, evaluations, explorationEvaluations, showMoreLines, reportEngineError, workerRef])
 
-  const moveInsights = useMemo(() => {
-    if (!game) return {}
-    return Object.fromEntries(game.moves.flatMap((move, index) => {
-      const before = evaluations[index]
-      const after = evaluations[index + 1]
-      if (!before || !after) return []
-      return [[index + 1, getMoveInsight(move, game.moves, index, before, after)]]
-    })) as Record<number, MoveInsight>
-  }, [game, evaluations])
-  const accuracySummary = useMemo(() => {
-    const insights = game?.moves.map((move, index) => ({ move, insight: moveInsights[index + 1] }))
-      .filter((entry): entry is { move: Move; insight: MoveInsight } => Boolean(entry.insight)) ?? []
-    const average = (color: 'w' | 'b') => {
-      const side = insights.filter(({ move }) => move.color === color)
-      return {
-        accuracy: side.length ? side.reduce((total, { insight }) => total + insight.accuracy, 0) / side.length : null,
-        moves: side.length,
-      }
-    }
-    return {
-      white: average('w'),
-      black: average('b'),
-      overall: insights.length ? insights.reduce((sum, { insight }) => sum + insight.accuracy, 0) / insights.length : null,
-    }
-  }, [game, moveInsights])
-  const gradeCounts = useMemo(() => MOVE_GRADES.reduce((counts, grade) => {
-    counts[grade] = Object.values(moveInsights).filter((insight) => insight.grade === grade).length
-    return counts
-  }, {} as Record<MoveGrade, number>), [moveInsights])
-  const currentMoveInsight = useMemo(() => {
-    if (!currentMove) return undefined
-    const before = exploration
-      ? liveEvaluations[currentMove.before]
-        ?? explorationEvaluations[currentMove.before]
-        ?? evaluations[exploration.anchorPly]
-      : game && selectedPly > 0
-        ? liveEvaluations[game.positions[selectedPly - 1]] ?? evaluations[selectedPly - 1]
-        : undefined
-    const after = exploration
-      ? liveEvaluations[currentMove.after]
-        ?? explorationEvaluations[currentMove.after]
-        ?? (exploration.fen === currentMove.after ? explorationEvaluation ?? undefined : undefined)
-      : game && selectedPly > 0
-        ? liveEvaluations[game.positions[selectedPly]] ?? evaluations[selectedPly]
-        : undefined
-    if (before && after) return getMoveInsight(currentMove, activeMoves, activeMoves.length - 1, before, after)
-    return !exploration && selectedPly > 0 ? moveInsights[selectedPly] : undefined
-  }, [currentMove, exploration, selectedPly, moveInsights, explorationEvaluations, evaluations, liveEvaluations, explorationEvaluation, activeMoves, game])
-  const currentMoveLabel: SquareLabel | undefined = currentMoveInsight && currentMove
-    ? {
-      text: GRADE_SYMBOLS[currentMoveInsight.grade],
-      color: '#ffffff',
-      background: GRADE_COLORS[currentMoveInsight.grade],
-      fontSize: 12,
-      corner: 'topRight',
-    }
-    : undefined
-  const boardLabels = currentMove && currentMoveLabel ? { [currentMove.to]: currentMoveLabel } : undefined
-  const engineLines = useMemo(() => (currentEvaluation?.candidates ?? []).slice(0, 6).map((candidate) => {
-    const move = boardGame.moves({ verbose: true }).find((legalMove) => legalMove.lan === candidate.move)
-    return { candidate, san: move?.san ?? candidate.move, pvSan: getPrincipalVariationSan(boardFen, candidate.pv) }
-  }), [boardFen, boardGame, currentEvaluation])
-  const topMoves = engineLines.slice(0, 3)
-  const visibleEngineLines = showMoreLines ? engineLines : topMoves
-  const describeEngineLine = (index: number) => {
-    const line = engineLines[index]
-    if (!line) return 'Waiting for Stockfish to report this line.'
-    const continuation = line.pvSan.join(' ')
-    const moveReason = describeMoveTactic(line.san)
-    if (index === 0) {
-      return `Stockfish ranks this line first at depth ${line.candidate.depth}. ${moveReason} Expected line: ${continuation}.`
-    }
-    return `Alternative ${index + 1}, evaluated ${formatCandidateScore(line.candidate)} against ${formatCandidateScore(engineLines[0].candidate)} for line 1. ${moveReason} Expected line: ${continuation}.`
-  }
-  const bestMoveDisplay = engineLines[0]?.san ?? currentEvaluation?.bestMove ?? '—'
-  const bestMoveExplanation = engineLines[0]
-    ? describeEngineLine(0)
-    : positionAnalyzing
-      ? `Stockfish is searching this position at depth ${depth}; candidate moves will appear as results arrive.`
-      : 'Select a position or make a move to see Stockfish’s recommendation.'
-  const opponentReply = currentEvaluation?.candidates[0]
-    ? getPrincipalVariationSan(boardFen, currentEvaluation.candidates[0].pv)[0]
-    : undefined
-  const opponentReplyExplanation = opponentReply && engineLines[0]
-    ? `${opponentReply} is Stockfish’s top continuation for the side to move. Expected line: ${engineLines[0].pvSan.join(' ')}.`
-    : positionAnalyzing
-      ? 'Stockfish is searching for the opponent’s best reply.'
-      : 'No predicted reply is available for this position.'
-  const currentMoveBeforeEvaluation = currentMove
-    ? exploration
-      ? liveEvaluations[currentMove.before]
-        ?? explorationEvaluations[currentMove.before]
-        ?? evaluations[exploration.anchorPly]
-      : game && selectedPly > 0
-        ? liveEvaluations[game.positions[selectedPly - 1]] ?? evaluations[selectedPly - 1]
-        : undefined
-    : undefined
-  const bestPlayedMoveSan = currentMoveBeforeEvaluation?.bestMove && currentMove
-    ? getPrincipalVariationSan(currentMove.before, [currentMoveBeforeEvaluation.bestMove])[0]
-    : undefined
-  const playedMoveImpact = currentMove
-    ? describeEvaluationSwing(currentMove.color, currentMoveBeforeEvaluation, currentEvaluation)
-    : null
-  const playedMoveReason = !currentMove
-    ? 'Select or make a move to see why Stockfish grades it this way.'
-    : !currentMoveInsight
-      ? positionAnalyzing
-        ? 'Stockfish is comparing the position before and after this move.'
-        : 'Waiting for both positions to be evaluated.'
-      : currentMoveInsight.grade === 'Book'
-        ? `This follows a catalogued opening line. Stockfish estimates ${currentMoveInsight.centipawnLoss} cp loss for ${currentMove.san}.`
-        : currentMoveBeforeEvaluation?.bestMove === currentMove.lan
-          ? `${currentMove.san} matches Stockfish’s top choice at depth ${currentMoveBeforeEvaluation.depth}.`
-          : `Stockfish preferred ${bestPlayedMoveSan ?? 'another move'} at depth ${currentMoveBeforeEvaluation?.depth ?? depth}; ${currentMove.san} gave up ${currentMoveInsight.centipawnLoss} cp versus that line.`
-  const playedMoveReply = currentMove && opponentReply
-    ? `${currentEvaluation?.sideToMove === 'w' ? 'White' : 'Black'} can best respond ${opponentReply}${engineLines[0] ? `; expected line: ${engineLines[0].pvSan.join(' ')}` : ''}.`
-    : ''
-  const playedMoveExplanation = [
-    playedMoveReason,
-    currentMove && currentMoveInsight ? describePlayedMove(currentMove) : '',
-    playedMoveImpact ?? '',
-    playedMoveReply,
-  ].filter(Boolean).join(' ')
+  const whitePlayerName = game?.headers.White && game.headers.White !== '?' ? game.headers.White : 'White'
+  const blackPlayerName = game?.headers.Black && game.headers.Black !== '?' ? game.headers.Black : 'Black'
+  const {
+    moveInsights,
+    accuracySummary,
+    gradeCounts,
+    currentMoveInsight,
+    boardLabels,
+    topMoves,
+    visibleEngineLines,
+    describeEngineLine,
+    playedMoveExplanation,
+    bestMoveExplanation,
+  } = useReviewModel({
+    boardFen,
+    boardGame,
+    currentEvaluation,
+    currentMove,
+    game,
+    selectedPly,
+    exploration,
+    liveEvaluations,
+    explorationEvaluations,
+    explorationEvaluation,
+    evaluations,
+    activeMoves,
+    positionAnalyzing,
+    showMoreLines,
+  })
   const analysisArrows: Arrow[] = topMoves.flatMap(({ candidate }, index) => {
     const move = candidate.move
     if (move.length < 4) return []
@@ -492,8 +256,6 @@ function App() {
       .join(' vs ')
     return players || (game.headers.Event && game.headers.Event !== '?' ? game.headers.Event : 'Imported game')
   }, [game])
-  const whitePlayerName = game?.headers.White && game.headers.White !== '?' ? game.headers.White : 'White'
-  const blackPlayerName = game?.headers.Black && game.headers.Black !== '?' ? game.headers.Black : 'Black'
   const topPlayerName = boardOrientation === 'white' ? blackPlayerName : whitePlayerName
   const bottomPlayerName = boardOrientation === 'white' ? whitePlayerName : blackPlayerName
   const gameResultLabel = useMemo(() => {
@@ -511,315 +273,72 @@ function App() {
     if (finalPosition.isDraw()) return 'Draw'
     return 'Result not recorded in PGN'
   }, [activeView, game, selectedPly, exploration, whitePlayerName, blackPlayerName])
-  const openingGroups = useMemo(() => {
-    const groups = new Map<string, OpeningGroup>()
-    for (const entry of openingCatalog) {
-      const group = groups.get(entry.name)
-      if (group) group.variants.push(entry)
-      else groups.set(entry.name, { name: entry.name, eco: entry.eco, variants: [entry] })
-    }
-
-    return [...groups.values()].sort((first, second) => {
-      const firstTerm = POPULAR_OPENING_TERMS.findIndex((term) => first.name.toLowerCase().startsWith(term))
-      const secondTerm = POPULAR_OPENING_TERMS.findIndex((term) => second.name.toLowerCase().startsWith(term))
-      const firstRank = firstTerm < 0 ? Number.MAX_SAFE_INTEGER : firstTerm
-      const secondRank = secondTerm < 0 ? Number.MAX_SAFE_INTEGER : secondTerm
-      return firstRank - secondRank || first.name.localeCompare(second.name)
-    })
-  }, [openingCatalog])
-  const featuredOpeningGroups = useMemo(() => {
-    const featured = POPULAR_OPENING_TERMS.flatMap((term) => {
-      const family = openingGroups
-        .filter((group) => group.name.toLowerCase().startsWith(term))
-        .sort((first, second) => first.name.length - second.name.length)
-      return family[0] ? [family[0]] : []
-    })
-    return [...new Map(featured.map((group) => [group.name, group])).values()]
-  }, [openingGroups])
-  const openingGroupsToBrowse = openingSearch.trim() ? openingGroups : featuredOpeningGroups
-  const visibleOpeningGroups = useMemo(() => openingGroupsToBrowse
-    .filter((group) => openingSide === 'all'
-      || (openingSide === 'black' ? isBlackOpening(group.name) : !isBlackOpening(group.name)))
-    .filter((group) => `${group.name} ${group.eco}`.toLowerCase().includes(openingSearch.trim().toLowerCase()))
-    .slice(0, 48), [openingGroupsToBrowse, openingSearch, openingSide])
-  const selectedOpeningGroup = openingGroups.find((group) => group.name === selectedLibraryOpening)
   const whiteShare = currentEvaluation
     ? 100 / (1 + Math.exp(-0.004 * Math.max(-1000, Math.min(1000, evaluationAsCentipawns(currentEvaluation)))))
     : 50
-
-  function findMoveReference(question: string): MoveReference | undefined {
-    if (!game) return undefined
-
-    const preferSelectedPly = (plies: number[]) =>
-      selectedPly > 0 && plies.includes(selectedPly) ? [selectedPly] : plies
-    const numberedNotation = question.match(/\b(\d+)\s*(\.\.\.|\.)\s*([a-z0-9+#=]+)/i)
-    if (numberedNotation) {
-      const moveNumber = Number(numberedNotation[1])
-      const color = numberedNotation[2] === '...' ? 'b' : 'w'
-      const san = numberedNotation[3].toLowerCase()
-      const plies = game.moves.flatMap((move, index) =>
-        Math.floor(index / 2) + 1 === moveNumber && move.color === color && move.san.toLowerCase() === san
-          ? [index + 1]
-          : [],
-      )
-      return { label: numberedNotation[0], plies }
-    }
-
-    const plyNumber = question.match(/\bply\s+#?(\d+)\b/i)
-    if (plyNumber) {
-      const ply = Number(plyNumber[1])
-      return { label: plyNumber[0], plies: ply > 0 && ply <= game.moves.length ? [ply] : [] }
-    }
-
-    const fullMoveNumber = question.match(/\b(?:move(?: number)?|at)\s+#?(\d+)\b/i)
-    if (fullMoveNumber) {
-      const moveNumber = Number(fullMoveNumber[1])
-      let plies = game.moves.flatMap((_, index) =>
-        Math.floor(index / 2) + 1 === moveNumber ? [index + 1] : [],
-      )
-      if (/\bwhite\b/i.test(question)) plies = plies.filter((ply) => game.moves[ply - 1].color === 'w')
-      if (/\bblack\b/i.test(question)) plies = plies.filter((ply) => game.moves[ply - 1].color === 'b')
-      return { label: fullMoveNumber[0], plies: preferSelectedPly(plies) }
-    }
-
-    const matchingSan = game.moves.flatMap((move, index) => {
-      const escapedSan = move.san.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-      const pattern = new RegExp(`(^|[^a-z0-9])${escapedSan}(?=$|[^a-z0-9])`, 'i')
-      return pattern.test(question) ? [index + 1] : []
-    })
-    if (matchingSan.length) return { label: 'that move', plies: preferSelectedPly(matchingSan) }
-
-    const square = question.match(/\b([a-h][1-8])\b/i)?.[1]?.toLowerCase()
-    if (square) {
-      const plies = game.moves.flatMap((move, index) =>
-        move.from === square || move.to === square ? [index + 1] : [],
-      )
-      return { label: square, plies: preferSelectedPly(plies) }
-    }
-
-    return undefined
-  }
-
-  function explainGameMove(ply: number) {
-    if (!game) return 'Load a PGN so I can look up that move.'
-    const index = ply - 1
-    const move = game.moves[index]
-    if (!move) return 'I could not find that move in the loaded game.'
-
-    const beforeFen = game.positions[index]
-    const afterFen = game.positions[index + 1]
-    const before = liveEvaluations[beforeFen] ?? evaluations[index]
-    const after = liveEvaluations[afterFen] ?? evaluations[index + 1]
-    const insight = before && after
-      ? getMoveInsight(move, game.moves, index, before, after)
-      : moveInsights[ply]
-    const moveLabel = `${Math.floor(index / 2) + 1}${move.color === 'b' ? '...' : '.'}${move.san}`
-    const moveDetail = describePlayedMove(move)
-    const bestCandidate = before?.candidates.find((candidate) => candidate.move === before.bestMove)
-      ?? before?.candidates[0]
-    const bestLine = bestCandidate ? getPrincipalVariationSan(beforeFen, bestCandidate.pv) : []
-    const opponentLine = after?.candidates[0]
-      ? getPrincipalVariationSan(afterFen, after.candidates[0].pv)
-      : []
-    const evaluationShift = before && after
-      ? ` The evaluation changed from ${formatEvaluation(before)} to ${formatEvaluation(after)} from White’s perspective.`
-      : ''
-    const grade = insight
-      ? ` Stockfish grades it ${insight.grade}, with ${insight.centipawnLoss} cp loss and ${insight.accuracy.toFixed(1)}% move accuracy.`
-      : ' Run Analyze full game to compare this move with its neighboring positions.'
-    const alternative = bestCandidate && bestLine.length
-      ? move.lan === bestCandidate.move
-        ? ` Stockfish’s top choice at depth ${bestCandidate.depth} was this move; its line is ${bestLine.join(' ')}.`
-        : ` Before the move, Stockfish preferred ${bestLine[0]} at depth ${bestCandidate.depth}; the suggested continuation was ${bestLine.join(' ')}.`
-      : ''
-    const reply = opponentLine.length
-      ? ` After it, the engine’s principal variation continues ${opponentLine.join(' ')}.`
-      : ''
-
-    return `${moveLabel}: ${moveDetail}${grade}${evaluationShift}${alternative}${reply}`
-  }
-
-  function explainEvaluationSwings() {
-    if (!game) return 'Load a PGN and run Analyze full game to review evaluation changes.'
-    const swings = game.moves.flatMap((move, index) => {
-      const before = liveEvaluations[game.positions[index]] ?? evaluations[index]
-      const after = liveEvaluations[game.positions[index + 1]] ?? evaluations[index + 1]
-      if (!before || !after) return []
-      return [{ move, index, before, after, insight: getMoveInsight(move, game.moves, index, before, after) }]
-    }).sort((first, second) => second.insight.centipawnLoss - first.insight.centipawnLoss)
-
-    if (!swings.length) return 'No paired position evaluations are available yet. Run Analyze full game to find where the evaluation shifted.'
-
-    const biggestSwings = swings.slice(0, 3).map(({ move, index, before, after, insight }) => {
-      const label = `${Math.floor(index / 2) + 1}${move.color === 'b' ? '...' : '.'}${move.san}`
-      return `${label}: ${formatEvaluation(before)} to ${formatEvaluation(after)} from White’s perspective; ${insight.centipawnLoss} cp loss for the mover (${insight.grade}).`
-    })
-    const coverage = swings.length < game.moves.length
-      ? `Only ${swings.length} of ${game.moves.length} moves have paired evaluations; click Analyze full game to review the whole PGN.`
-      : 'All mainline moves have paired evaluations.'
-    return `Largest evaluated swings: ${biggestSwings.join(' ')} ${coverage} These comparisons use Stockfish evaluations before and after each move; deeper searches can change the estimates.`
-  }
-
-  function explainTactics() {
-    const tactics = getPositionTactics(boardFen)
-    const side = tactics.sideToMove === 'w' ? 'White' : 'Black'
-    const playedChecks = game?.moves.flatMap((move, index) =>
-      move.san.includes('+') || move.san.includes('#')
-        ? [`${Math.floor(index / 2) + 1}${move.color === 'b' ? '...' : '.'}${move.san}`]
-        : [],
-    ) ?? []
-    const playedCaptures = game?.moves.flatMap((move, index) =>
-      move.captured
-        ? [`${Math.floor(index / 2) + 1}${move.color === 'b' ? '...' : '.'}${move.san}`]
-        : [],
-    ) ?? []
-    const describeList = (label: string, moves: string[]) =>
-      `${label}: ${moves.length ? `${moves.slice(0, 8).join(', ')}${moves.length > 8 ? `, and ${moves.length - 8} more` : ''}` : 'none found'}.`
-    const checkMoves = tactics.checks.slice(0, 5)
-    const captureMoves = tactics.captures.slice(0, 5)
-    const weakPieces = tactics.weaknesses.slice(0, 5)
-    const pressure = weakPieces.length
-      ? `Potentially under-defended pieces: ${weakPieces.join('; ')}. This is a tactical warning, not proof a piece is lost.`
-      : 'No non-king piece is currently attacked more times than it is defended by this simple count.'
-    const engineLine = engineLines[0]
-      ? `Stockfish’s current top line is ${engineLines[0].pvSan.join(' ')}.`
-      : 'Stockfish has not produced a current line yet.'
-
-    return `A check attacks the king; a capture removes an opposing piece; a threat creates a forcing problem the opponent must answer. In the loaded game, ${describeList('checks played', playedChecks)} ${describeList('captures played', playedCaptures)} Now ${side} to move has legal checking moves ${checkMoves.length ? checkMoves.join(', ') : 'none'} and legal captures ${captureMoves.length ? captureMoves.join(', ') : 'none'}. Legal moves are not automatically good. ${pressure} ${engineLine}`
-  }
-
-  function getLocalChatReply(question: string) {
-    const prompt = question.toLowerCase()
-    const topLine = engineLines[0]
-    const reference = findMoveReference(question)
-
-    if (reference) {
-      if (!reference.plies.length) {
-        return `I could not find a played move matching “${reference.label}”. Use the exact notation or move number, such as 12...Nf6.`
-      }
-      if (reference.plies.length > 1) {
-        const options = reference.plies.slice(0, 6).map((ply) => {
-          const move = game?.moves[ply - 1]
-          return move ? `${Math.floor((ply - 1) / 2) + 1}${move.color === 'b' ? '...' : '.'}${move.san}` : ''
-        }).filter(Boolean)
-        return `I found several moves involving “${reference.label}”: ${options.join(', ')}. Ask about one using its move number, for example ${options[0] ?? '12...Nf6'}.`
-      }
-      return explainGameMove(reference.plies[0])
-    }
-
-    if (/\b(advantage|evaluation|eval|score).*(drop|decreas|change|swing|lost)|\b(why did|where did).*(advantage|eval|score)/.test(prompt)) {
-      return explainEvaluationSwings()
-    }
-
-    if (/\b(could have happened|what if|what was missed|missed chance)\b/.test(prompt)) {
-      return game && selectedPly > 0
-        ? explainGameMove(selectedPly)
-        : explainEvaluationSwings()
-    }
-
-    if (/\b(check|checks|capture|captures|threat|threats|weak\w*|weaking|hanging|tactic|tactics)\b/.test(prompt)) {
-      return explainTactics()
-    }
-
-    if (prompt.includes('opening')) {
-      return currentOpening
-        ? `The current line is ${currentOpening.name} (${currentOpening.eco}). The opening label is based on the moves played so far.`
-        : 'I do not recognize the current move sequence in the loaded opening catalog.'
-    }
-
-    if (prompt.includes('accuracy')) {
-      const white = accuracySummary.white
-      const black = accuracySummary.black
-      if (white.accuracy === null && black.accuracy === null) {
-        return 'Player accuracy is not available yet. Run Analyze full game to evaluate the played moves.'
-      }
-      const whiteResult = white.accuracy === null ? 'not analyzed yet' : `${white.accuracy.toFixed(1)}% across ${white.moves} moves`
-      const blackResult = black.accuracy === null ? 'not analyzed yet' : `${black.accuracy.toFixed(1)}% across ${black.moves} moves`
-      return `White: ${whiteResult}. Black: ${blackResult}. These scores are based on the moves analyzed so far.`
-    }
-
-    if (/\b(played|last move|my move|quality|mistake|blunder|inaccuracy)\b/.test(prompt)) {
-      if (currentMove && currentMoveInsight) {
-        return `${currentMove.san} is graded ${currentMoveInsight.grade} with ${currentMoveInsight.centipawnLoss} cp loss and ${currentMoveInsight.accuracy.toFixed(1)}% move accuracy. ${playedMoveExplanation}`
-      }
-      return playedMoveExplanation
-    }
-
-    if (/\b(opponent|reply|threat|watch|danger|defend|defense|attack)\b/.test(prompt)) {
-      return opponentReply
-        ? opponentReplyExplanation
-        : positionAnalyzing
-          ? 'Stockfish is still searching for the opponent’s best reply.'
-          : 'No predicted reply is available for this position yet.'
-    }
-
-    if (/\b(why|explain|reason|idea|purpose)\b/.test(prompt)) {
-      if (topLine) return `Stockfish's top move is ${topLine.san}. ${describeEngineLine(0)}`
-      if (currentMoveInsight) return playedMoveExplanation
-      return positionAnalyzing
-        ? 'Stockfish is still evaluating this position. Ask again when the candidate lines appear.'
-        : 'There is no current engine evaluation to explain yet.'
-    }
-
-    if (/\b(evaluation|eval|score|advantage|winning|ahead|better)\b/.test(prompt)) {
-      if (!currentEvaluation) {
-        return positionAnalyzing
-          ? 'Stockfish is still evaluating the current position.'
-          : 'There is no evaluation for this position yet. Wait for Stockfish to analyze it.'
-      }
-      const score = currentEvaluation.centipawns ?? 0
-      const summary = currentEvaluation.mate !== null
-        ? currentEvaluation.mate > 0 ? 'White has a forced mate.' : 'Black has a forced mate.'
-        : score > 30 ? 'White is ahead.' : score < -30 ? 'Black is ahead.' : 'The position is close to balanced.'
-      return `${summary} The evaluation is ${formatEvaluation(currentEvaluation)} from White’s perspective at depth ${currentEvaluation.depth}.`
-    }
-
-    if (/\b(best|recommend|suggest|should|play|move)\b/.test(prompt)) {
-      return topLine
-        ? `Stockfish recommends ${topLine.san} at depth ${topLine.candidate.depth}. Evaluation: ${formatCandidateScore(topLine.candidate)}. Line: ${topLine.pvSan.join(' ')}.`
-        : positionAnalyzing
-          ? 'Stockfish is searching for candidate moves. Try again when the lines appear.'
-          : 'There is no current engine line to recommend yet.'
-    }
-
-    if (currentEvaluation && topLine) {
-      return `Current position: ${formatEvaluation(currentEvaluation)} from White’s perspective. Stockfish’s top line is ${topLine.pvSan.join(' ')}. Ask about the best move, evaluation swings, checks, captures, threats, weaknesses, a played move, opening, or player accuracy.`
-    }
-    return 'I can analyze the current move, evaluation changes, checks, captures, threats, weaknesses, opening, opponent reply, and player accuracy using local Stockfish and game data.'
-  }
-
-  function sendChatMessage(question: string) {
-    const content = question.trim()
-    if (!content) return
-
-    const userMessage = { id: chatMessageIdRef.current++, role: 'user' as const, content }
-    const assistantMessage = {
-      id: chatMessageIdRef.current++,
-      role: 'assistant' as const,
-      content: getLocalChatReply(content),
-    }
-    setChatMessages((messages) => [...messages, userMessage, assistantMessage])
-    setChatInput('')
-  }
-
-  function handleChatSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    sendChatMessage(chatInput)
-  }
-
-  function clearChat() {
-    setChatMessages([{
-      id: chatMessageIdRef.current++,
-      role: 'assistant',
-      content: 'Ask about a move number, evaluation swing, checks, captures, threats, or weak pieces. I use local Stockfish and game data; no hosted AI service is connected.',
-    }])
-    setChatInput('')
-  }
 
   function stopAnalysis() {
     runIdRef.current += 1
     workerRef.current?.postMessage('stop')
     setAnalyzing(false)
+  }
+
+  function resetAnalysisState() {
+    analysisLoadIdRef.current += 1
+    setEvaluations({})
+    setLiveEvaluations({})
+    setReviewedDepth(null)
+    setSavedAnalysisDepth(null)
+    setAnalysisStorageError('')
+    setLoadingSavedAnalysis(false)
+    setExploration(null)
+    setExplorationEvaluation(null)
+    setExplorationEvaluations({})
+    setAnalysisProgress({ done: 0, total: 0 })
+  }
+
+  function restoreSavedAnalysis(importedGame: ImportedGame) {
+    const loadId = ++analysisLoadIdRef.current
+    if (!importedGame.moves.length) {
+      setLoadingSavedAnalysis(false)
+      return
+    }
+
+    setLoadingSavedAnalysis(true)
+    void loadSavedGameAnalysis(getGameAnalysisSignature(importedGame))
+      .then((saved) => {
+        if (loadId !== analysisLoadIdRef.current) return
+        if (!saved) {
+          setSavedAnalysisDepth(null)
+          setAnalysisStorageError('')
+          return
+        }
+
+        const complete = saved.depth > 0 && importedGame.positions.every((_, ply) => {
+          const evaluation = saved.evaluations[ply]
+          return Boolean(evaluation && Number.isFinite(evaluation.depth) && Array.isArray(evaluation.candidates))
+        })
+        if (!complete) {
+          setAnalysisStorageError('The saved review is incomplete. Run Analyze full game to create a fresh report.')
+          return
+        }
+
+        setEvaluations(saved.evaluations)
+        setLiveEvaluations({})
+        setReviewedDepth(saved.depth)
+        setSavedAnalysisDepth(saved.depth)
+        setAnalysisStorageError('')
+      })
+      .catch((cause: unknown) => {
+        if (loadId === analysisLoadIdRef.current) {
+          setAnalysisStorageError(cause instanceof Error
+            ? `Could not load saved analysis: ${cause.message}`
+            : 'Could not load saved analysis from this browser.')
+        }
+      })
+      .finally(() => {
+        if (loadId === analysisLoadIdRef.current) setLoadingSavedAnalysis(false)
+      })
   }
 
   function importGame() {
@@ -829,15 +348,8 @@ function App() {
       setGame(parsed)
       setActiveView('pgn')
       setSelectedPly(0)
-      setEvaluations({})
-      setLiveEvaluations({})
-      setReviewedDepth(null)
-      setSavedAnalysisDepth(null)
-      setAnalysisStorageError('')
-      setExploration(null)
-      setExplorationEvaluation(null)
-      setExplorationEvaluations({})
-      setAnalysisProgress({ done: 0, total: 0 })
+      resetAnalysisState()
+      restoreSavedAnalysis(parsed)
       setError('')
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not parse this PGN.')
@@ -891,8 +403,7 @@ function App() {
         }
       }
     } catch (cause) {
-      setEngineError(cause instanceof Error ? cause.message : 'Analysis failed.')
-      setEngineStatus('error')
+      reportEngineError(cause, 'Analysis failed.')
     } finally {
       if (runId === runIdRef.current) {
         setAnalyzing(false)
@@ -910,7 +421,7 @@ function App() {
     )
     if (!move) return false
 
-    const playedMove = nextPosition.move({ from, to, promotion: promotion ?? 'q' })
+    const playedMove = nextPosition.move(move)
     if (activeView === 'free' && !exploration) {
       const moves = [...game.moves.slice(0, selectedPly), playedMove]
       const positions = [...game.positions.slice(0, selectedPly + 1), nextPosition.fen()]
@@ -993,17 +504,9 @@ function App() {
       parsed.headers.Event = entry.name
       setPgn(entry.pgn)
       setGame(parsed)
-      setActiveView('pgn')
       setSelectedPly(parsed.moves.length)
-      setEvaluations({})
-      setLiveEvaluations({})
-      setReviewedDepth(null)
-      setSavedAnalysisDepth(null)
-      setAnalysisStorageError('')
-      setExploration(null)
-      setExplorationEvaluation(null)
-      setExplorationEvaluations({})
-      setAnalysisProgress({ done: 0, total: 0 })
+      resetAnalysisState()
+      restoreSavedAnalysis(parsed)
       setSelectedLibraryOpening(entry.name)
       setActiveView('pgn')
       setOpeningReturnView('pgn')
@@ -1038,15 +541,7 @@ function App() {
       positions: [position.fen()],
     })
     setSelectedPly(0)
-    setEvaluations({})
-    setLiveEvaluations({})
-    setReviewedDepth(null)
-    setSavedAnalysisDepth(null)
-    setAnalysisStorageError('')
-    setExploration(null)
-    setExplorationEvaluation(null)
-    setExplorationEvaluations({})
-    setAnalysisProgress({ done: 0, total: 0 })
+    resetAnalysisState()
     setError('')
     setActiveView('free')
     requestAnimationFrame(() => document.querySelector('.workspace')?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
@@ -1058,15 +553,7 @@ function App() {
       stopAnalysis()
       setGame(null)
       setSelectedPly(0)
-      setEvaluations({})
-      setLiveEvaluations({})
-      setReviewedDepth(null)
-      setSavedAnalysisDepth(null)
-      setAnalysisStorageError('')
-      setExploration(null)
-      setExplorationEvaluation(null)
-      setExplorationEvaluations({})
-      setAnalysisProgress({ done: 0, total: 0 })
+      resetAnalysisState()
       setError('')
     }
     setActiveView('pgn')
@@ -1179,11 +666,8 @@ function App() {
           setActiveReviewTab={setActiveReviewTab}
           engine={{
             game,
-            engineLines,
             visibleEngineLines,
             positionAnalyzing,
-            bestMoveDisplay,
-            bestMoveExplanation,
             currentEvaluation,
             showMoreLines,
             setShowMoreLines,
@@ -1198,13 +682,13 @@ function App() {
             whitePlayerName,
             blackPlayerName,
             playedMoveExplanation,
+            bestMoveExplanation,
             gameResultLabel,
             completedOpening,
             openOpeningLibrary,
           }}
           moves={{ game, selectedPly, moveListRef, goToPly, evaluations, moveInsights }}
           accuracy={{ game, whitePlayerName, blackPlayerName, accuracySummary, gradeCounts, navigateToGrade }}
-          chat={{ chatMessagesRef, chatMessages, clearChat, sendChatMessage, chatInput, setChatInput, handleChatSubmit }}
         />
 
         <aside className="side-panel">
