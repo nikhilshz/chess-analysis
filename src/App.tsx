@@ -75,6 +75,10 @@ type OpeningGroup = {
   variants: OpeningEntry[]
 }
 
+type AppView = 'home' | 'free' | 'pgn' | 'openings'
+type BoardOrientation = 'white' | 'black'
+type AppTheme = 'light' | 'dark'
+
 const MOVE_GRADES: MoveGrade[] = ['Book', 'Brilliant', 'Great', 'Best', 'Excellent', 'Good', 'Inaccuracy', 'Mistake', 'Blunder']
 const GRADE_SYMBOLS: Record<MoveGrade, string> = {
   Book: 'B',
@@ -230,6 +234,29 @@ function readCandidate(line: string, sideToMove: 'w' | 'b'): CandidateMove | nul
 }
 
 function analyzeFen(worker: Worker, fen: string, depth: number): Promise<Evaluation> {
+  const position = new Chess(fen)
+  const sideToMove = position.turn()
+  if (position.isCheckmate()) {
+    return Promise.resolve({
+      centipawns: null,
+      mate: sideToMove === 'w' ? -1 : 1,
+      bestMove: '',
+      depth,
+      sideToMove,
+      candidates: [],
+    })
+  }
+  if (position.isDraw()) {
+    return Promise.resolve({
+      centipawns: 0,
+      mate: null,
+      bestMove: '',
+      depth,
+      sideToMove,
+      candidates: [],
+    })
+  }
+
   return new Promise((resolve) => {
     let latest: Evaluation = {
       centipawns: null,
@@ -344,11 +371,15 @@ function App() {
   const [evaluations, setEvaluations] = useState<Record<number, Evaluation>>({})
   const [analyzing, setAnalyzing] = useState(false)
   const [positionAnalyzing, setPositionAnalyzing] = useState(false)
+  const [reviewedDepth, setReviewedDepth] = useState<number | null>(null)
   const [analysisProgress, setAnalysisProgress] = useState({ done: 0, total: 0 })
   const [exploration, setExploration] = useState<Exploration | null>(null)
   const [explorationEvaluation, setExplorationEvaluation] = useState<Evaluation | null>(null)
   const [explorationEvaluations, setExplorationEvaluations] = useState<Record<string, Evaluation>>({})
-  const [showOpeningLibrary, setShowOpeningLibrary] = useState(false)
+  const [activeView, setActiveView] = useState<AppView>('home')
+  const [openingReturnView, setOpeningReturnView] = useState<AppView>('home')
+  const [boardOrientation, setBoardOrientation] = useState<BoardOrientation>('white')
+  const [theme, setTheme] = useState<AppTheme>('light')
   const [openingCatalog, setOpeningCatalog] = useState<OpeningEntry[]>([])
   const [openingCatalogError, setOpeningCatalogError] = useState('')
   const [openingSearch, setOpeningSearch] = useState('')
@@ -375,6 +406,10 @@ function App() {
 
     return () => { disposed = true }
   }, [])
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
+  }, [theme])
 
   useEffect(() => {
     let worker: Worker | null = null
@@ -456,8 +491,10 @@ function App() {
   )
   const currentOpening = useMemo(() => getOpeningForMoves(activeMoves, openingCatalog), [activeMoves, openingCatalog])
   const completedOpening = useMemo(
-    () => game && selectedPly >= game.moves.length && !exploration ? getOpeningForMoves(game.moves, openingCatalog) : null,
-    [game, openingCatalog, selectedPly, exploration],
+    () => activeView === 'pgn' && game && selectedPly >= game.moves.length && !exploration
+      ? getOpeningForMoves(game.moves, openingCatalog)
+      : null,
+    [activeView, game, openingCatalog, selectedPly, exploration],
   )
 
   useEffect(() => {
@@ -606,6 +643,23 @@ function App() {
   }, [game])
   const whitePlayerName = game?.headers.White && game.headers.White !== '?' ? game.headers.White : 'White'
   const blackPlayerName = game?.headers.Black && game.headers.Black !== '?' ? game.headers.Black : 'Black'
+  const topPlayerName = boardOrientation === 'white' ? blackPlayerName : whitePlayerName
+  const bottomPlayerName = boardOrientation === 'white' ? whitePlayerName : blackPlayerName
+  const gameResultLabel = useMemo(() => {
+    if (!game || !game.moves.length || selectedPly < game.moves.length || exploration) return null
+    const finalPosition = new Chess(game.positions[game.positions.length - 1] ?? new Chess().fen())
+    if (activeView === 'free') {
+      if (finalPosition.isCheckmate()) return `${finalPosition.turn() === 'w' ? blackPlayerName : whitePlayerName} won by checkmate`
+      if (finalPosition.isDraw()) return 'Draw'
+      return null
+    }
+    if (game.headers.Result === '1-0') return `${whitePlayerName} won · 1-0`
+    if (game.headers.Result === '0-1') return `${blackPlayerName} won · 0-1`
+    if (game.headers.Result === '1/2-1/2') return 'Draw · 1/2-1/2'
+    if (finalPosition.isCheckmate()) return `${finalPosition.turn() === 'w' ? blackPlayerName : whitePlayerName} won by checkmate`
+    if (finalPosition.isDraw()) return 'Draw'
+    return 'Result not recorded in PGN'
+  }, [activeView, game, selectedPly, exploration, whitePlayerName, blackPlayerName])
   const openingGroups = useMemo(() => {
     const groups = new Map<string, OpeningGroup>()
     for (const entry of openingCatalog) {
@@ -653,8 +707,10 @@ function App() {
     try {
       const parsed = parsePgn(pgn)
       setGame(parsed)
+      setActiveView('pgn')
       setSelectedPly(0)
       setEvaluations({})
+      setReviewedDepth(null)
       setExploration(null)
       setExplorationEvaluation(null)
       setExplorationEvaluations({})
@@ -672,6 +728,7 @@ function App() {
     const runId = ++runIdRef.current
     setAnalyzing(true)
     setAnalysisProgress({ done: 0, total: plies.length })
+    let completed = false
 
     try {
       for (let index = 0; index < plies.length; index += 1) {
@@ -683,38 +740,15 @@ function App() {
         setEvaluations((current) => ({ ...current, [ply]: evaluation }))
         setAnalysisProgress({ done: index + 1, total: plies.length })
       }
+      completed = runId === runIdRef.current && plies.length > 0
     } catch (cause) {
       setEngineError(cause instanceof Error ? cause.message : 'Analysis failed.')
       setEngineStatus('error')
     } finally {
-      if (runId === runIdRef.current) setAnalyzing(false)
-    }
-  }
-
-  async function analyzeCurrentPosition() {
-    if (!exploration) {
-      await analyzePositions([selectedPly])
-      return
-    }
-
-    const worker = workerRef.current
-    if (!worker || engineStatus !== 'ready') return
-
-    const runId = ++runIdRef.current
-    setAnalyzing(true)
-    setAnalysisProgress({ done: 0, total: 1 })
-    try {
-      const evaluation = await analyzeFen(worker, exploration.fen, depth)
       if (runId === runIdRef.current) {
-        setExplorationEvaluation(evaluation)
-        setExplorationEvaluations((current) => ({ ...current, [exploration.fen]: evaluation }))
-        setAnalysisProgress({ done: 1, total: 1 })
+        setAnalyzing(false)
+        if (completed) setReviewedDepth(depth)
       }
-    } catch (cause) {
-      setEngineError(cause instanceof Error ? cause.message : 'Analysis failed.')
-      setEngineStatus('error')
-    } finally {
-      if (runId === runIdRef.current) setAnalyzing(false)
     }
   }
 
@@ -727,10 +761,24 @@ function App() {
     )
     if (!move) return false
 
-    nextPosition.move({ from, to, promotion: promotion ?? 'q' })
+    const playedMove = nextPosition.move({ from, to, promotion: promotion ?? 'q' })
+    if (activeView === 'free' && !exploration) {
+      const moves = [...game.moves.slice(0, selectedPly), playedMove]
+      const positions = [...game.positions.slice(0, selectedPly + 1), nextPosition.fen()]
+      const result = nextPosition.isCheckmate()
+        ? nextPosition.turn() === 'w' ? '0-1' : '1-0'
+        : nextPosition.isDraw() ? '1/2-1/2' : '*'
+      setGame({ ...game, headers: { ...game.headers, Result: result }, moves, positions })
+      setSelectedPly(moves.length)
+      setEvaluations((current) => Object.fromEntries(Object.entries(current).filter(([ply]) => Number(ply) <= selectedPly)))
+      setExplorationEvaluation(null)
+      setReviewedDepth(null)
+      return true
+    }
+
     setExploration({
       fen: nextPosition.fen(),
-      moves: [...(exploration?.moves ?? []), move],
+      moves: [...(exploration?.moves ?? []), playedMove],
       anchorPly: exploration?.anchorPly ?? selectedPly,
     })
     setExplorationEvaluation(null)
@@ -758,6 +806,10 @@ function App() {
       candidates: replyCandidate ? [replyCandidate] : [],
     }
     const originEvaluation = currentEvaluation
+    if (activeView === 'free' && !exploration) {
+      setEvaluations((current) => ({ ...current, [selectedPly + 1]: evaluation }))
+      return
+    }
     setExplorationEvaluations((current) => ({
       ...current,
       ...(originEvaluation && { [originFen]: originEvaluation }),
@@ -791,14 +843,17 @@ function App() {
       parsed.headers.Event = entry.name
       setPgn(entry.pgn)
       setGame(parsed)
+      setActiveView('pgn')
       setSelectedPly(parsed.moves.length)
       setEvaluations({})
+      setReviewedDepth(null)
       setExploration(null)
       setExplorationEvaluation(null)
       setExplorationEvaluations({})
       setAnalysisProgress({ done: 0, total: 0 })
       setSelectedLibraryOpening(entry.name)
-      setShowOpeningLibrary(false)
+      setActiveView('pgn')
+      setOpeningReturnView('pgn')
       setError('')
       requestAnimationFrame(() => document.querySelector('.workspace')?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
     } catch (cause) {
@@ -808,13 +863,67 @@ function App() {
 
   function openOpeningLibrary(name?: string) {
     if (name) setSelectedLibraryOpening(name)
-    setShowOpeningLibrary(true)
+    if (activeView !== 'openings') setOpeningReturnView(activeView)
+    setActiveView('openings')
     requestAnimationFrame(() => document.getElementById('opening-library')?.scrollIntoView({ behavior: 'smooth' }))
   }
 
   function closeOpeningLibrary() {
-    setShowOpeningLibrary(false)
+    setActiveView(openingReturnView)
+    requestAnimationFrame(() => {
+      const selector = openingReturnView === 'home' ? '.home-options' : '.workspace'
+      document.querySelector(selector)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    })
+  }
+
+  function openFreeAnalysis() {
+    stopAnalysis()
+    const position = new Chess()
+    setGame({
+      headers: { White: 'You', Black: 'Opponent', Result: '*' },
+      moves: [],
+      positions: [position.fen()],
+    })
+    setSelectedPly(0)
+    setEvaluations({})
+    setReviewedDepth(null)
+    setExploration(null)
+    setExplorationEvaluation(null)
+    setExplorationEvaluations({})
+    setAnalysisProgress({ done: 0, total: 0 })
+    setError('')
+    setActiveView('free')
     requestAnimationFrame(() => document.querySelector('.workspace')?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
+  }
+
+  function openPgnAnalysis() {
+    const returningToPgn = activeView === 'pgn' || (activeView === 'openings' && openingReturnView === 'pgn')
+    if (!returningToPgn) {
+      stopAnalysis()
+      setGame(null)
+      setSelectedPly(0)
+      setEvaluations({})
+      setReviewedDepth(null)
+      setExploration(null)
+      setExplorationEvaluation(null)
+      setExplorationEvaluations({})
+      setAnalysisProgress({ done: 0, total: 0 })
+      setError('')
+    }
+    setActiveView('pgn')
+  }
+
+  function selectView(view: AppView) {
+    if (view === 'free') {
+      openFreeAnalysis()
+    } else if (view === 'pgn') {
+      openPgnAnalysis()
+    } else if (view === 'openings') {
+      openOpeningLibrary()
+    } else {
+      stopAnalysis()
+      setActiveView('home')
+    }
   }
 
   function handlePrevious() {
@@ -862,13 +971,26 @@ function App() {
   return (
     <main className="app-shell">
       <header className="topbar">
-        <a className="brand" href="/" aria-label="Local Chess Analysis home">
+        <a className="brand" href="#home" aria-label="NIKCHESS home" onClick={(event) => { event.preventDefault(); selectView('home') }}>
           <span className="brand-mark">♞</span>
-          <span>LOCAL<span className="brand-light">CHESS</span></span>
+          <span>NIK<span className="brand-light">CHESS</span></span>
         </a>
         <div className="topbar-actions">
-          <button type="button" className="openings-nav-button" onClick={() => showOpeningLibrary ? closeOpeningLibrary() : openOpeningLibrary()}>
-            {showOpeningLibrary ? 'Back to analysis' : 'Learn openings'}
+          {activeView !== 'home' && (
+            <nav className="mode-nav" aria-label="Analysis modes">
+              {activeView !== 'free' && <button type="button" className="mode-nav-button" onClick={() => selectView('free')}>Open analysis</button>}
+              {activeView !== 'pgn' && <button type="button" className="mode-nav-button" onClick={() => selectView('pgn')}>Analyze your game</button>}
+              {activeView !== 'openings' && <button type="button" className="mode-nav-button" onClick={() => selectView('openings')}>Learn openings</button>}
+            </nav>
+          )}
+          <button
+            type="button"
+            className="theme-toggle"
+            onClick={() => setTheme((current) => current === 'light' ? 'dark' : 'light')}
+            aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
+            title={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
+          >
+            {theme === 'light' ? '☾' : '☀'}
           </button>
           <div className={`engine-indicator ${engineStatus}`}>
             <span className="status-dot" />
@@ -880,23 +1002,72 @@ function App() {
       <section className="page-heading">
         <div>
           <p className="eyebrow">PRIVATE BY DESIGN · RUNS ON THIS DEVICE</p>
-          <h1>{showOpeningLibrary ? 'Learn chess openings.' : 'Review your game.'}</h1>
+          <h1>
+            {activeView === 'home' ? 'Your chess, your way.'
+              : activeView === 'free' ? 'Open analysis.'
+                : activeView === 'openings' ? 'Learn chess openings.'
+                  : 'Analyze your game.'}
+          </h1>
           <p className="subtitle">
-            {showOpeningLibrary
-              ? 'Browse opening families and load a line to study it with your local Stockfish engine.'
-              : 'Paste a PGN, replay the moves, and analyze positions with Stockfish running locally in your browser.'}
+            {activeView === 'home' ? 'Choose a way to explore, review, or learn with your local chess engine.'
+              : activeView === 'free' ? 'Play moves for either side. Stockfish evaluates each position and grades your moves as you go.'
+                : activeView === 'openings' ? 'Browse opening families and load a line to study it with your local Stockfish engine.'
+                  : 'Paste a PGN, replay the moves, and analyze positions with Stockfish running locally in your browser.'}
           </p>
         </div>
       </section>
 
-      <section className="workspace" hidden={showOpeningLibrary}>
+      {activeView === 'home' && (
+        <section className="home-options" aria-label="Choose an analysis mode">
+          <button type="button" className="home-option" onClick={openFreeAnalysis}>
+            <span className="home-option-icon" aria-hidden="true">♟</span>
+            <span className="section-label">PLAY & ANALYZE</span>
+            <strong>Open analysis</strong>
+            <span>Make moves for both sides and get instant engine feedback.</span>
+            <span className="home-option-arrow" aria-hidden="true">→</span>
+          </button>
+          <button type="button" className="home-option" onClick={() => selectView('pgn')}>
+            <span className="home-option-icon" aria-hidden="true">↗</span>
+            <span className="section-label">REVIEW A GAME</span>
+            <strong>Analyze your game with PGN</strong>
+            <span>Paste a game, find inaccuracies, mistakes, and missed chances.</span>
+            <span className="home-option-arrow" aria-hidden="true">→</span>
+          </button>
+          <button type="button" className="home-option" onClick={() => selectView('openings')}>
+            <span className="home-option-icon" aria-hidden="true">⌕</span>
+            <span className="section-label">LEARN & STUDY</span>
+            <strong>Learn openings</strong>
+            <span>Browse opening lines and explore variations on the board.</span>
+            <span className="home-option-arrow" aria-hidden="true">→</span>
+          </button>
+        </section>
+      )}
+
+      <section className="workspace" hidden={activeView !== 'free' && activeView !== 'pgn'}>
         <div className="board-panel">
+          {completedOpening && (
+            <div className="opening-end-banner">
+              <span>You played</span>
+              <strong>{completedOpening.name}</strong>
+            </div>
+          )}
+          {gameResultLabel && <div className="game-result-banner">{gameResultLabel}</div>}
           <div className="game-heading">
             <div>
               <span className="section-label">GAME</span>
               <h2>{gameLabel}</h2>
             </div>
-            {game?.headers.Result && <span className="result-pill">{game.headers.Result}</span>}
+            <div className="game-heading-actions">
+              <button
+                type="button"
+                className="flip-board-button"
+                onClick={() => setBoardOrientation((current) => current === 'white' ? 'black' : 'white')}
+                aria-label={boardOrientation === 'white' ? 'Flip board to black perspective' : 'Flip board to white perspective'}
+              >
+                {boardOrientation === 'white' ? 'Flip board' : 'White at bottom'}
+              </button>
+              {game?.headers.Result && <span className="result-pill">{game.headers.Result}</span>}
+            </div>
           </div>
 
           <div className="opening-status">
@@ -904,9 +1075,9 @@ function App() {
             <strong>{currentOpening ? `${currentOpening.name} · ${currentOpening.eco}` : openingCatalog.length ? 'Not in the opening catalog yet' : 'Loading opening catalog…'}</strong>
           </div>
 
-          <div className="board-player black-player">
-            <span className="player-color">BLACK</span>
-            <strong>{blackPlayerName}</strong>
+          <div className={`board-player ${boardOrientation === 'white' ? 'black-player' : 'white-player'}`}>
+            <span className="player-color">{boardOrientation === 'white' ? 'BLACK' : 'WHITE'}</span>
+            <strong>{topPlayerName}</strong>
           </div>
           <div className="board-with-evaluation">
             <div className="evaluation-column">
@@ -925,6 +1096,7 @@ function App() {
               <ChessiroCanvas
                 position={boardFen}
                 interactive={Boolean(game)}
+                orientation={boardOrientation}
                 turnColor={boardSide}
                 movableColor={boardSide}
                 dests={legalDests}
@@ -944,7 +1116,7 @@ function App() {
                   name: 'Mist Blue',
                   darkSquare: '#7898aa',
                   lightSquare: '#dce8ec',
-                  margin: '#5e432f',
+                  margin: '#ffffff',
                   lastMoveHighlight: '#e5c76b',
                   selectedPiece: '#b2c988',
                 }}
@@ -962,9 +1134,9 @@ function App() {
               />
             </div>
           </div>
-          <div className="board-player white-player">
-            <span className="player-color">WHITE</span>
-            <strong>{whitePlayerName}</strong>
+          <div className={`board-player ${boardOrientation === 'white' ? 'white-player' : 'black-player'}`}>
+            <span className="player-color">{boardOrientation === 'white' ? 'WHITE' : 'BLACK'}</span>
+            <strong>{bottomPlayerName}</strong>
           </div>
 
           {exploration && (
@@ -978,7 +1150,11 @@ function App() {
             <div className="navigation-buttons">
               <button type="button" className="icon-button" onClick={goToFirst} disabled={!game || (!exploration && selectedPly === 0)} aria-label="First move">|‹</button>
               <button type="button" className="icon-button" onClick={handlePrevious} disabled={!game || (!exploration && selectedPly === 0)} aria-label="Previous move">‹</button>
-              <span className="ply-count">{exploration ? `VAR ${exploration.moves.length}` : `${selectedPly} / ${game?.moves.length ?? 0}`}</span>
+              <span className="ply-count">
+                {exploration
+                  ? `VAR ${Math.ceil(exploration.moves.length / 2)}`
+                  : `${Math.ceil(selectedPly / 2)} / ${Math.ceil((game?.moves.length ?? 0) / 2)}`}
+              </span>
               <button type="button" className="icon-button" onClick={handleNext} disabled={!game || (!exploration && selectedPly >= (game?.moves.length ?? 0))} aria-label="Next move">›</button>
               <button type="button" className="icon-button" onClick={goToLast} disabled={!game || (!exploration && selectedPly >= (game?.moves.length ?? 0))} aria-label="Last move">›|</button>
             </div>
@@ -997,14 +1173,7 @@ function App() {
               <span className="section-label">BEST MOVE</span>
               <strong className="best-move">{currentEvaluation?.bestMove || (positionAnalyzing ? 'Analyzing position…' : 'Awaiting evaluation')}</strong>
             </div>
-            <button
-              type="button"
-              className="secondary-button"
-              onClick={analyzeCurrentPosition}
-              disabled={!game || engineStatus !== 'ready' || analyzing || positionAnalyzing}
-            >
-              Analyze now
-            </button>
+            <span className="current-analysis-score">{formatEvaluation(currentEvaluation)}</span>
           </div>
 
           <section className="top-lines-section" aria-label="Top engine moves">
@@ -1063,10 +1232,23 @@ function App() {
             )}
           </div>
 
+          {gameResultLabel && (
+            <div className="game-result-card">
+              <span className="section-label">GAME RESULT</span>
+              <strong>{gameResultLabel}</strong>
+            </div>
+          )}
+          {completedOpening && (
+            <div className="opening-finish">
+              <span>You played <strong>{completedOpening.name}</strong>.</span>
+              <a href="#opening-library" onClick={(event) => { event.preventDefault(); openOpeningLibrary(completedOpening.name) }}>Explore its variations →</a>
+            </div>
+          )}
+
           <div className="move-list-section">
             <div className="list-heading">
               <span className="section-label">PLAYED MOVES</span>
-              <span className="muted">{game ? `${game.moves.length} plies` : 'No game loaded'}</span>
+              <span className="muted">{game ? `${Math.ceil(game.moves.length / 2)} moves` : 'No game loaded'}</span>
             </div>
             {game ? (
               <div className="move-list" ref={moveListRef}>
@@ -1138,37 +1320,42 @@ function App() {
               </div>
               <span className={`engine-badge ${engineStatus}`}>{engineStatus === 'ready' ? 'LOCAL' : engineStatus === 'error' ? 'ERROR' : 'LOADING'}</span>
             </div>
-            <p className="card-description">The selected position is analyzed automatically. Use full-game analysis to grade every move. Your PGN stays on this device.</p>
-
-            <label className="depth-control">
-              <span>Search depth</span>
-              <select value={depth} onChange={(event) => setDepth(Number(event.target.value))} disabled={analyzing || positionAnalyzing}>
-                <option value={10}>10 · quick</option>
-                <option value={12}>12 · balanced</option>
-                <option value={16}>16 · deep</option>
-                <option value={20}>20 · very deep</option>
-              </select>
-            </label>
-            <p className="depth-description">
-              Depth {depth}: {DEPTH_DESCRIPTIONS[depth]} Depth counts search plies (half-moves); higher settings use more local CPU and time. There is no fee, and duration depends on your device and position.
-            </p>
-
-            <button
-              type="button"
-              className="primary-button analyze-button"
-              onClick={() => analyzePositions(game ? game.positions.map((_, ply) => ply) : [])}
-              disabled={!game || engineStatus !== 'ready' || analyzing || positionAnalyzing}
-            >
-              {analyzing ? 'Analyzing…' : 'Analyze full game'}
-              {!analyzing && <span aria-hidden="true">↗</span>}
-            </button>
-            {analyzing && (
-              <div className="progress-area" aria-live="polite">
-                <div className="progress-copy"><span>Analyzing positions</span><span>{analysisProgress.done}/{analysisProgress.total}</span></div>
-                <div className="progress-track"><span style={{ width: `${analysisProgress.total ? (analysisProgress.done / analysisProgress.total) * 100 : 0}%` }} /></div>
-                <button type="button" className="stop-button" onClick={stopAnalysis}>Stop analysis</button>
+            <div className="engine-settings-row">
+              <div className="engine-depth-info">
+                <p className="card-description">The selected position is analyzed automatically. Full-game review grades each played move. Your PGN stays on this device.</p>
+                <p className="depth-description">
+                  Depth {depth}: {DEPTH_DESCRIPTIONS[depth]} Depth counts search plies (half-moves); higher settings use more local CPU and time. There is no fee, and duration depends on your device and position.
+                </p>
               </div>
-            )}
+              <div className="engine-review-controls">
+                <label className="depth-control">
+                  <span>Search depth</span>
+                  <select value={depth} onChange={(event) => setDepth(Number(event.target.value))} disabled={analyzing || positionAnalyzing}>
+                    <option value={10}>10 · quick</option>
+                    <option value={12}>12 · balanced</option>
+                    <option value={16}>16 · deep</option>
+                    <option value={20}>20 · very deep</option>
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  className="primary-button analyze-button"
+                  onClick={() => analyzePositions(game ? game.positions.map((_, ply) => ply) : [])}
+                  disabled={!game || game.moves.length === 0 || engineStatus !== 'ready' || analyzing || positionAnalyzing}
+                >
+                  {analyzing ? 'Analyzing…' : reviewedDepth === depth ? 'Reviewed' : reviewedDepth !== null ? `Review at depth ${depth}` : 'Analyze full game'}
+                  {!analyzing && reviewedDepth !== depth && <span aria-hidden="true">↗</span>}
+                </button>
+                {reviewedDepth !== null && <span className="reviewed-depth">Last reviewed at depth {reviewedDepth}</span>}
+                {analyzing && (
+                  <div className="progress-area" aria-live="polite">
+                    <div className="progress-copy"><span>Analyzing positions</span><span>{analysisProgress.done}/{analysisProgress.total}</span></div>
+                    <div className="progress-track"><span style={{ width: `${analysisProgress.total ? (analysisProgress.done / analysisProgress.total) * 100 : 0}%` }} /></div>
+                    <button type="button" className="stop-button" onClick={stopAnalysis}>Stop analysis</button>
+                  </div>
+                )}
+              </div>
+            </div>
             {engineError && <p className="error-message" role="alert">{engineError}</p>}
             {game && (
               <div className="game-results">
@@ -1200,12 +1387,6 @@ function App() {
                     </button>
                   ))}
                 </div>
-                {completedOpening && (
-                  <div className="opening-finish">
-                    <span>You played <strong>{completedOpening.name}</strong>.</span>
-                    <a href="#opening-library" onClick={() => openOpeningLibrary(completedOpening.name)}>Explore its variations →</a>
-                  </div>
-                )}
                 <p className="analysis-disclaimer">Move labels are based on Stockfish evaluation loss. Book labels match a small built-in opening-line set; brilliant moves are heuristic sacrifice detections.</p>
               </div>
             )}
@@ -1219,7 +1400,7 @@ function App() {
         </aside>
       </section>
 
-      <section className="opening-library" id="opening-library" hidden={!showOpeningLibrary}>
+      <section className="opening-library" id="opening-library" hidden={activeView !== 'openings'}>
         <div className="opening-library-heading">
           <div>
             <span className="section-label">OPENING LIBRARY</span>
@@ -1312,7 +1493,7 @@ function App() {
       </section>
 
       <footer className="footer">
-        <span>LOCAL CHESS ANALYSIS</span>
+        <span>NIKCHESS</span>
         <span>Stockfish is distributed under GPL-3.0 · See <a href="/engines/LICENSE" target="_blank" rel="noreferrer">license</a></span>
       </footer>
     </main>

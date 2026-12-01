@@ -18,14 +18,36 @@
   font-optical-sizing: auto;
 }
 
+:root[data-theme="dark"] {
+  color: #e7ece9;
+  background: #151a19;
+  --text: #e7ece9;
+  --muted: #9aa7a1;
+  --line: #303a36;
+  --panel: #1d2421;
+  --surface: #252e2a;
+  --accent: #73c59d;
+  --accent-hover: #5aae84;
+  --accent-soft: #263a30;
+}
+
 * {
   box-sizing: border-box;
+}
+
+html {
+  background: #f5f6f3;
+}
+
+html[data-theme="dark"] {
+  background: #151a19;
 }
 
 body {
   min-width: 320px;
   min-height: 100vh;
   margin: 0;
+  background: inherit;
 }
 
 button,
