@@ -1,4 +1,4 @@
-import type { Dispatch, RefObject, SetStateAction } from 'react'
+import { useEffect, type Dispatch, type RefObject, type SetStateAction } from 'react'
 import type { Move } from 'chess.js'
 import { formatCandidateScore, formatEvaluation, GRADE_COLORS, GRADE_SYMBOLS } from '../analysis/scoring'
 import type {
@@ -69,6 +69,10 @@ type MovesReviewProps = {
   selectedPly: number
   moveListRef: RefObject<HTMLDivElement | null>
   goToPly: (ply: number) => void
+  onFirst: () => void
+  onLast: () => void
+  onNext: () => void
+  onPrevious: () => void
   evaluations: Record<number, Evaluation>
   moveInsights: Record<number, MoveInsight>
 }
@@ -155,6 +159,13 @@ export function ReviewPanel({ activeReviewTab, setActiveReviewTab, engine, moves
   } = engine
   const { selectedPly, moveListRef, goToPly, evaluations, moveInsights } = moves
   const { accuracySummary, navigateToGrade } = accuracy
+
+  useEffect(() => {
+    if (activeReviewTab !== 'moves') return
+    const selectedMove = moveListRef.current?.querySelector<HTMLElement>(`[data-ply="${selectedPly}"]`)
+    selectedMove?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  }, [activeReviewTab, moveListRef, selectedPly])
+
   return (
         <aside className="review-panel">
           <nav className="review-tabs" aria-label="Game review sections">
@@ -357,36 +368,38 @@ export function ReviewPanel({ activeReviewTab, setActiveReviewTab, engine, moves
               </div>
               {game ? (
                 <div className="move-list" ref={moveListRef}>
-                  <button
-                    type="button"
-                    className={`move-item start-item ${selectedPly === 0 ? 'selected' : ''}`}
-                    onClick={() => goToPly(0)}
-                  >
-                    <span>Start position</span>
-                    <span className="move-evaluation">{formatEvaluation(evaluations[0])}</span>
-                  </button>
-                  {game.moves.map((move, index) => {
-                    const ply = index + 1
-                    const moveNumber = Math.floor(index / 2) + 1
-                    const side = move.color === 'w' ? 'White' : 'Black'
+                  {Array.from({ length: Math.ceil(game.moves.length / 2) }, (_, turnIndex) => {
+                    const whiteMoveIndex = turnIndex * 2
                     return (
-                      <button
-                        type="button"
-                        className={`move-item ${selectedPly === ply ? 'selected' : ''}`}
-                        key={`${ply}-${move.san}`}
-                        data-ply={ply}
-                        title={moveInsights[ply] ? `${moveInsights[ply].grade} · ${moveInsights[ply].accuracy.toFixed(1)}% accuracy · ${moveInsights[ply].centipawnLoss} cp loss` : undefined}
-                        onClick={() => goToPly(ply)}
-                      >
-                        <span className="move-number">{move.color === 'w' ? `${moveNumber}.` : `${moveNumber}...`}</span>
-                        <span className="move-san" aria-label={`${side} ${move.san}`}>{move.san}</span>
-                        {moveInsights[ply] && (
-                          <span className={`grade-badge grade-${moveInsights[ply].grade.toLowerCase()}`}>
-                            {GRADE_SYMBOLS[moveInsights[ply].grade]} {moveInsights[ply].grade}
-                          </span>
-                        )}
-                        <span className="move-evaluation">{formatEvaluation(evaluations[ply])}</span>
-                      </button>
+                      <div className="move-pair" key={`turn-${turnIndex + 1}`}>
+                        <span className="move-number">{turnIndex + 1}.</span>
+                        {[game.moves[whiteMoveIndex], game.moves[whiteMoveIndex + 1]].map((move, moveIndex) => {
+                          if (!move) {
+                            return <span className="move-pair-empty" key="black-empty" aria-hidden="true" />
+                          }
+
+                          const ply = whiteMoveIndex + moveIndex + 1
+                          const side = move.color === 'w' ? 'White' : 'Black'
+                          return (
+                            <button
+                              type="button"
+                              className={`move-item ${selectedPly === ply ? 'selected' : ''}`}
+                              key={`${ply}-${move.san}`}
+                              data-ply={ply}
+                              title={moveInsights[ply] ? `${moveInsights[ply].grade} · ${moveInsights[ply].accuracy.toFixed(1)}% accuracy · ${moveInsights[ply].centipawnLoss} cp loss` : undefined}
+                              onClick={() => goToPly(ply)}
+                            >
+                              <span className="move-san" aria-label={`${side} ${move.san}`}>{move.san}</span>
+                              {moveInsights[ply] && (
+                                <span className={`grade-badge grade-${moveInsights[ply].grade.toLowerCase()}`}>
+                                  {GRADE_SYMBOLS[moveInsights[ply].grade]} {moveInsights[ply].grade}
+                                </span>
+                              )}
+                              <span className="move-evaluation">{formatEvaluation(evaluations[ply])}</span>
+                            </button>
+                          )
+                        })}
+                      </div>
                     )
                   })}
                 </div>
@@ -453,7 +466,6 @@ export function ReviewPanel({ activeReviewTab, setActiveReviewTab, engine, moves
                     {!accuracySummary.white.moves && !accuracySummary.black.moves && (
                       <p className="accuracy-note">Analyze the full game to calculate accuracy and move grades.</p>
                     )}
-                    <p className="analysis-disclaimer">Move labels are based on Stockfish evaluation loss. Book labels match a small built-in opening-line set; brilliant moves are heuristic sacrifice detections.</p>
                   </div>
                 </div>
                 <button type="button" className="review-next-button" onClick={() => setActiveReviewTab('engine')}>
@@ -464,6 +476,47 @@ export function ReviewPanel({ activeReviewTab, setActiveReviewTab, engine, moves
               <p className="empty-lines">Load a PGN to see accuracy for both players.</p>
             )}
           </section>
+
+          <div className="review-move-navigation" aria-label="Move navigation">
+            <div className="review-navigation-buttons">
+              <button
+                type="button"
+                className="review-navigation-button"
+                onClick={moves.onFirst}
+                disabled={!game || (!exploration && selectedPly === 0)}
+                aria-label="First move"
+              >
+                |‹
+              </button>
+              <button
+                type="button"
+                className="review-navigation-button"
+                onClick={moves.onPrevious}
+                disabled={!game || (!exploration && selectedPly === 0)}
+                aria-label="Previous move"
+              >
+                ‹
+              </button>
+              <button
+                type="button"
+                className="review-navigation-button"
+                onClick={moves.onNext}
+                disabled={!game || (!exploration && selectedPly >= (game?.moves.length ?? 0))}
+                aria-label="Next move"
+              >
+                ›
+              </button>
+              <button
+                type="button"
+                className="review-navigation-button"
+                onClick={moves.onLast}
+                disabled={!game || (!exploration && selectedPly >= (game?.moves.length ?? 0))}
+                aria-label="Last move"
+              >
+                ›|
+              </button>
+            </div>
+          </div>
 
         </aside>
   )

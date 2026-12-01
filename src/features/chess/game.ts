@@ -9,8 +9,23 @@ export function parsePgn(pgn: string): ImportedGame {
   const positions = moves.length > 0
     ? [moves[0].before, ...moves.map((move) => move.after)]
     : [headers.FEN ?? chess.fen()]
+  const clocksByFen = new Map(
+    chess.getComments().flatMap(({ fen, comment }) => {
+      const clock = comment.match(/\[%clk\s+([^\]]+)\]/i)?.[1]?.trim()
+      return clock ? [[fen, clock] as const] : []
+    }),
+  )
+  const clocks: { white: string | null; black: string | null }[] = [{ white: null, black: null }]
+  for (const move of moves) {
+    const previous = clocks.at(-1) ?? { white: null, black: null }
+    const clock = clocksByFen.get(move.after) ?? null
+    clocks.push({
+      white: move.color === 'w' ? clock ?? previous.white : previous.white,
+      black: move.color === 'b' ? clock ?? previous.black : previous.black,
+    })
+  }
 
-  return { headers, moves, positions }
+  return { headers, moves, positions, clocks }
 }
 
 export function getPrincipalVariationSan(fen: string, pv: string[]): string[] {

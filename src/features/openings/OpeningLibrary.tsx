@@ -54,7 +54,7 @@ export function OpeningLibrary({
           {([
             ['all', 'All openings'],
             ['white', 'White openings'],
-            ['black', 'Black defenses'],
+            ['black', 'Black openings'],
           ] as const).map(([side, label]) => (
             <button
               type="button"
@@ -105,7 +105,6 @@ export function OpeningLibrary({
                   </button>
                 ))}
               </div>
-              <p className="opening-study-credit">Catalog credit: Lichess chess-openings contributors. Individual uploader names are not included in this CC0 dataset.</p>
             </>
           ) : (
             <div className="opening-study-empty">

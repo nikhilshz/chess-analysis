@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import { ChessiroCanvas, type Arrow, type PromotionPiece, type SquareLabel } from 'chessiro-canvas'
 import type { Move, Square } from 'chess.js'
 import { formatEvaluation } from '../analysis/scoring'
@@ -31,12 +32,123 @@ type BoardPanelProps = {
   whiteShare: number
   analysisArrows: Arrow[]
   onBoardMove: (from: string, to: string, promotion?: PromotionPiece) => boolean
+  onAnalyzeThisPosition: () => void
   onClearExploration: () => void
   onFlipBoard: () => void
   onFirst: () => void
   onLast: () => void
   onNext: () => void
   onPrevious: () => void
+}
+
+function getPlayerRating(game: ImportedGame | null, color: 'w' | 'b'): string | null {
+  const header = color === 'w' ? 'WhiteElo' : 'BlackElo'
+  const rating = game?.headers[header]
+  return rating && /^\d+$/.test(rating) ? rating : null
+}
+
+function getPlayerFlag(game: ImportedGame | null, color: 'w' | 'b'): string | null {
+  const header = color === 'w' ? 'WhiteCountry' : 'BlackCountry'
+  const country = game?.headers[header]
+  const code = country?.match(/(?:^|\/country\/)([a-z]{2})\/?$/i)?.[1]?.toUpperCase()
+  if (!code) return null
+  return String.fromCodePoint(...[...code].map((letter) => 127397 + letter.charCodeAt(0)))
+}
+
+function formatClock(value: string | null | undefined): string | null {
+  if (!value) return null
+  const parts = value.split(':').map(Number)
+  if (parts.length < 2 || parts.length > 3 || parts.some((part) => !Number.isFinite(part))) return null
+
+  const totalSeconds = parts.length === 3
+    ? parts[0] * 3600 + parts[1] * 60 + parts[2]
+    : parts[0] * 60 + parts[1]
+  const wholeSeconds = Math.floor(totalSeconds)
+  const seconds = String(wholeSeconds % 60).padStart(2, '0')
+  if (wholeSeconds >= 3600) {
+    const hours = Math.floor(wholeSeconds / 3600)
+    const minutes = String(Math.floor((wholeSeconds % 3600) / 60)).padStart(2, '0')
+    return `${hours}:${minutes}:${seconds}`
+  }
+  return `${Math.floor(wholeSeconds / 60)}:${seconds}`
+}
+
+function getPlayerClock(
+  game: ImportedGame | null,
+  color: 'w' | 'b',
+  selectedPly: number,
+  exploration: Exploration | null,
+): string | null {
+  const ply = exploration?.anchorPly ?? selectedPly
+  const playerColor = color === 'w' ? 'white' : 'black'
+  return formatClock(game?.clocks?.[ply]?.[playerColor])
+}
+
+function getCapturedPieces(
+  game: ImportedGame | null,
+  color: 'w' | 'b',
+  selectedPly: number,
+  exploration: Exploration | null,
+): string[] {
+  if (!game) return []
+  const moves = exploration
+    ? [...game.moves.slice(0, exploration.anchorPly), ...exploration.moves]
+    : game.moves.slice(0, selectedPly)
+  const capturedColor = color === 'w' ? 'b' : 'w'
+  const symbols = capturedColor === 'w'
+    ? { p: '♙', n: '♘', b: '♗', r: '♖', q: '♕', k: '♔' }
+    : { p: '♟', n: '♞', b: '♝', r: '♜', q: '♛', k: '♚' }
+
+  return moves.flatMap((move) => (
+    move.color === color && move.captured ? [symbols[move.captured]] : []
+  ))
+}
+
+function BoardPlayer({
+  name,
+  color,
+  rating,
+  flag,
+  clock,
+  capturedPieces,
+  position,
+  hidden = false,
+}: {
+  name: string
+  color: 'w' | 'b'
+  rating: string | null
+  flag: string | null
+  clock: string | null
+  capturedPieces: string[]
+  position: 'top' | 'bottom'
+  hidden?: boolean
+}) {
+  return (
+    <div
+      className={`board-player board-player-${position} ${color === 'w' ? 'white-player' : 'black-player'}${hidden ? ' board-player-hidden' : ''}`}
+      aria-hidden={hidden}
+    >
+      <span className="board-player-avatar" aria-hidden="true">{color === 'w' ? '♙' : '♟'}</span>
+      <div className="board-player-details">
+        <strong className="board-player-name">
+          <span>{name}</span>
+          {rating && <span className="board-player-rating">({rating})</span>}
+          {flag && <span className="board-player-flag" aria-label="Player country">{flag}</span>}
+        </strong>
+        {capturedPieces.length > 0 && (
+          <span className="board-player-captured" aria-label={`${capturedPieces.length} captured pieces`}>
+            {capturedPieces.map((piece, index) => <span key={`${piece}-${index}`}>{piece}</span>)}
+          </span>
+        )}
+      </div>
+      {clock && (
+        <div className="board-player-clock" aria-label={`${color === 'w' ? 'White' : 'Black'} clock ${clock}`}>
+          <span aria-hidden="true">◷</span>
+          <strong>{clock}</strong>
+        </div>
+      )}
+    </div>
+  )
 }
 
 export function BoardPanel({
@@ -60,6 +172,7 @@ export function BoardPanel({
   whiteShare,
   analysisArrows,
   onBoardMove,
+  onAnalyzeThisPosition,
   onClearExploration,
   onFlipBoard,
   onFirst,
@@ -67,41 +180,85 @@ export function BoardPanel({
   onNext,
   onPrevious,
 }: BoardPanelProps) {
+  const settingsRef = useRef<HTMLDetailsElement | null>(null)
+  const topPlayerColor = boardOrientation === 'white' ? 'b' : 'w'
+  const bottomPlayerColor = boardOrientation === 'white' ? 'w' : 'b'
+  const openingName = completedOpening
+    ? completedOpening.name
+    : currentOpening
+      ? `${currentOpening.name} · ${currentOpening.eco}`
+      : openingCatalogLoaded
+        ? 'Not in the opening catalog yet'
+        : 'Loading opening catalog…'
+  const resultValue = gameResultLabel
+    || (game?.headers.Result && game.headers.Result !== '*' ? game.headers.Result : null)
+
+  useEffect(() => {
+    function closeSettingsOnOutsideClick(event: PointerEvent) {
+      const settings = settingsRef.current
+      if (settings?.open && event.target instanceof Node && !settings.contains(event.target)) {
+        settings.open = false
+      }
+    }
+
+    function closeSettingsOnEscape(event: KeyboardEvent) {
+      if (event.key === 'Escape' && settingsRef.current?.open) {
+        settingsRef.current.open = false
+      }
+    }
+
+    document.addEventListener('pointerdown', closeSettingsOnOutsideClick)
+    document.addEventListener('keydown', closeSettingsOnEscape)
+    return () => {
+      document.removeEventListener('pointerdown', closeSettingsOnOutsideClick)
+      document.removeEventListener('keydown', closeSettingsOnEscape)
+    }
+  }, [])
+
+  const boardSettings = (
+    <details className="board-settings" ref={settingsRef}>
+      <summary aria-label="Game details and board settings" title="Game details and board settings">⚙</summary>
+      <div className="board-settings-popover" role="region" aria-label="Game details and board settings">
+        <div className="board-settings-section">
+          <span className="section-label">GAME</span>
+          <strong>{gameLabel}</strong>
+        </div>
+        {resultValue && (
+          <div className="board-settings-section">
+            <span className="section-label">RESULT</span>
+            <strong>{resultValue}</strong>
+          </div>
+        )}
+        <div className="board-settings-section">
+          <span className="section-label">OPENING</span>
+          <strong>{openingName}</strong>
+        </div>
+        {completedOpening && <p className="board-settings-note">You played {completedOpening.name}.</p>}
+        <button
+          type="button"
+          className="flip-board-button"
+          onClick={onFlipBoard}
+          aria-label={boardOrientation === 'white' ? 'Flip board to black perspective' : 'Flip board to white perspective'}
+        >
+          {boardOrientation === 'white' ? 'Flip board' : 'White at bottom'}
+        </button>
+      </div>
+    </details>
+  )
+
   return (
     <div className="board-panel">
-      {completedOpening && (
-        <div className="opening-end-banner">
-          <span>You played</span>
-          <strong>{completedOpening.name}</strong>
-        </div>
-      )}
-      {gameResultLabel && <div className="game-result-banner">{gameResultLabel}</div>}
-      <div className="game-heading">
-        <div>
-          <span className="section-label">GAME</span>
-          <h2>{gameLabel}</h2>
-        </div>
-        <div className="game-heading-actions">
-          <button
-            type="button"
-            className="flip-board-button"
-            onClick={onFlipBoard}
-            aria-label={boardOrientation === 'white' ? 'Flip board to black perspective' : 'Flip board to white perspective'}
-          >
-            {boardOrientation === 'white' ? 'Flip board' : 'White at bottom'}
-          </button>
-          {game?.headers.Result && <span className="result-pill">{game.headers.Result}</span>}
-        </div>
-      </div>
-
-      <div className="opening-status">
-        <span className="section-label">OPENING</span>
-        <strong>{currentOpening ? `${currentOpening.name} · ${currentOpening.eco}` : openingCatalogLoaded ? 'Not in the opening catalog yet' : 'Loading opening catalog…'}</strong>
-      </div>
-
-      <div className={`board-player ${boardOrientation === 'white' ? 'black-player' : 'white-player'}`}>
-        <strong>{topPlayerName}</strong>
-      </div>
+      {boardSettings}
+      <BoardPlayer
+        name={topPlayerName}
+        color={topPlayerColor}
+        rating={getPlayerRating(game, topPlayerColor)}
+        flag={getPlayerFlag(game, topPlayerColor)}
+        clock={getPlayerClock(game, topPlayerColor, selectedPly, exploration)}
+        capturedPieces={getCapturedPieces(game, topPlayerColor, selectedPly, exploration)}
+        position="top"
+        hidden={Boolean(exploration)}
+      />
       <div className="board-with-evaluation">
         <div className="evaluation-column">
           <strong className="evaluation-bar-score">{formatEvaluation(currentEvaluation)}</strong>
@@ -154,7 +311,7 @@ export function BoardPanel({
                 selectedPiece: '#b2c988',
               }}
               notationVisuals={{
-                onBoardFontSize: '0px',
+                onBoardFontSize: '12px',
                 onBoardLeftOffset: '5px',
                 onBoardBottomOffset: '4px',
                 onLightSquareColor: '#7898aa',
@@ -178,35 +335,28 @@ export function BoardPanel({
           </div>
         </div>
       </div>
-      <div className={`board-player ${boardOrientation === 'white' ? 'white-player' : 'black-player'}`}>
-        <strong>{bottomPlayerName}</strong>
-      </div>
-
       {exploration && (
-        <div className="variation-notice">
-          <span>Exploring a {exploration.moves.length}-move variation</span>
-          <button type="button" onClick={onClearExploration}>Return to game</button>
+        <div className="variation-actions" role="group" aria-label="Exploration actions">
+          <button type="button" className="variation-return-button" onClick={onClearExploration}>
+            Return To Real game
+          </button>
+          <button type="button" className="variation-analyze-button" onClick={onAnalyzeThisPosition}>
+            Analyze this position
+          </button>
         </div>
       )}
+      {!exploration && (
+        <BoardPlayer
+          name={bottomPlayerName}
+          color={bottomPlayerColor}
+          rating={getPlayerRating(game, bottomPlayerColor)}
+          flag={getPlayerFlag(game, bottomPlayerColor)}
+          clock={getPlayerClock(game, bottomPlayerColor, selectedPly, exploration)}
+          capturedPieces={getCapturedPieces(game, bottomPlayerColor, selectedPly, exploration)}
+          position="bottom"
+        />
+      )}
 
-      <div className="board-controls">
-        <div className="navigation-buttons">
-          <button type="button" className="icon-button" onClick={onFirst} disabled={!game || (!exploration && selectedPly === 0)} aria-label="First move">|‹</button>
-          <button type="button" className="icon-button" onClick={onPrevious} disabled={!game || (!exploration && selectedPly === 0)} aria-label="Previous move">‹</button>
-          <span className="ply-count">
-            {exploration
-              ? `VAR ${Math.ceil(exploration.moves.length / 2)}`
-              : `${Math.ceil(selectedPly / 2)} / ${Math.ceil((game?.moves.length ?? 0) / 2)}`}
-          </span>
-          <button type="button" className="icon-button" onClick={onNext} disabled={!game || (!exploration && selectedPly >= (game?.moves.length ?? 0))} aria-label="Next move">›</button>
-          <button type="button" className="icon-button" onClick={onLast} disabled={!game || (!exploration && selectedPly >= (game?.moves.length ?? 0))} aria-label="Last move">›|</button>
-        </div>
-        <div className="eval-chip">
-          <span className="eval-label">EVAL</span>
-          <strong>{formatEvaluation(currentEvaluation)}</strong>
-          {currentEvaluation && <span className="eval-depth">d{currentEvaluation.depth}</span>}
-        </div>
-      </div>
     </div>
   )
 }

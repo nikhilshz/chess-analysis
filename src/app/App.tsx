@@ -487,6 +487,7 @@ function App() {
       setEvaluations((current) => Object.fromEntries(Object.entries(current).filter(([ply]) => Number(ply) <= selectedPly)))
       setExplorationEvaluation(null)
       setReviewedDepth(null)
+      setActiveReviewTab('engine')
       return true
     }
 
@@ -496,6 +497,7 @@ function App() {
       anchorPly: exploration?.anchorPly ?? selectedPly,
     })
     setExplorationEvaluation(null)
+    setActiveReviewTab('engine')
     return true
   }
 
@@ -779,6 +781,7 @@ function App() {
           whiteShare={whiteShare}
           analysisArrows={analysisArrows}
           onBoardMove={handleBoardMove}
+          onAnalyzeThisPosition={() => setActiveReviewTab('engine')}
           onClearExploration={() => { setExploration(null); setExplorationEvaluation(null) }}
           onFlipBoard={() => setBoardOrientation((current) => current === 'white' ? 'black' : 'white')}
           onFirst={goToFirst}
@@ -822,7 +825,18 @@ function App() {
             onAnalyzeFullGame: () => analyzePositions(game ? game.positions.map((_, ply) => ply) : []),
             onStopAnalysis: stopAnalysis,
           }}
-          moves={{ game, selectedPly, moveListRef, goToPly, evaluations, moveInsights }}
+          moves={{
+            game,
+            selectedPly,
+            moveListRef,
+            goToPly,
+            onFirst: goToFirst,
+            onLast: goToLast,
+            onNext: handleNext,
+            onPrevious: handlePrevious,
+            evaluations,
+            moveInsights,
+          }}
           accuracy={{ game, whitePlayerName, blackPlayerName, accuracySummary, navigateToGrade }}
         />
 

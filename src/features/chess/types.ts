@@ -4,6 +4,7 @@ export type ImportedGame = {
   headers: Record<string, string | null>
   moves: Move[]
   positions: string[]
+  clocks?: { white: string | null; black: string | null }[]
 }
 
 export type Evaluation = {
