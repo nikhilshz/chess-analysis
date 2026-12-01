@@ -61,6 +61,20 @@ type Exploration = {
   anchorPly: number
 }
 
+type OpeningEntry = {
+  eco: string
+  name: string
+  pgn: string
+  moves: string[]
+  positions: string[]
+}
+
+type OpeningGroup = {
+  name: string
+  eco: string
+  variants: OpeningEntry[]
+}
+
 const MOVE_GRADES: MoveGrade[] = ['Book', 'Brilliant', 'Great', 'Best', 'Excellent', 'Good', 'Inaccuracy', 'Mistake', 'Blunder']
 const GRADE_SYMBOLS: Record<MoveGrade, string> = {
   Book: 'B',
@@ -95,6 +109,21 @@ const OPENING_BOOK_LINES = [
   'd2d4 g8f6 c2c4 g7g6 b1c3 f8g7 e2e4 d7d6',
   'c2c4 e7e5 b1c3 g8f6 g1f3 b8c6',
 ]
+const OPENING_DATA_FILES = ['a.tsv', 'b.tsv', 'c.tsv', 'd.tsv', 'e.tsv']
+const POPULAR_OPENING_TERMS = [
+  'sicilian', 'ruy lopez', 'italian game', 'french defense', 'caro-kann',
+  'queen\'s gambit', 'king\'s indian defense', 'nimzo-indian', 'english opening',
+  'scandinavian', 'slav defense', 'grünfeld', 'scotch game', 'catalan',
+  'pirc defense', 'petrov', 'dutch defense', 'vienna game', 'king\'s gambit',
+  'réti opening', 'alekhine', 'modern defense', 'benoni defense',
+]
+const BLACK_OPENING_PATTERN = /defen[cs]e|sicilian|french|caro.?kann|scandinavian|ale[kx]hine|pirc|modern|slav|gr[uü]nfeld|indian|petrov|philidor|dutch|benoni|owen|countergambit|counterattack|declined|accepted/i
+
+function isBlackOpening(name: string): boolean {
+  const familyName = name.split(':')[0]
+  if (/opening|king's indian attack/i.test(familyName)) return false
+  return BLACK_OPENING_PATTERN.test(familyName)
+}
 
 type EngineOptions = {
   baseUrl: string
@@ -120,6 +149,57 @@ function parsePgn(pgn: string): ImportedGame {
     : [headers.FEN ?? chess.fen()]
 
   return { headers, moves, positions }
+}
+
+function parseOpeningCatalog(files: string[]): OpeningEntry[] {
+  return files.flatMap((file) => file.split(/\r?\n/).slice(1).filter(Boolean).map((row) => {
+    const [eco, name, pgn] = row.split('\t')
+    if (!eco || !name || !pgn) throw new Error('The local opening catalog contains an invalid row.')
+    const chess = new Chess()
+    chess.loadPgn(pgn)
+    const moves = chess.history({ verbose: true })
+    return {
+      eco,
+      name,
+      pgn,
+      moves: moves.map((move) => move.lan),
+      positions: moves.length ? [moves[0].before, ...moves.map((move) => move.after)] : [],
+    }
+  }))
+}
+
+function getOpeningForMoves(moves: Move[], catalog: OpeningEntry[]): OpeningEntry | null {
+  if (!moves.length) return null
+  const playedPositions = new Map<string, number>()
+  playedPositions.set(moves[0].before.split(' ').slice(0, 4).join(' '), 0)
+  moves.forEach((move, index) => {
+    playedPositions.set(move.after.split(' ').slice(0, 4).join(' '), index + 1)
+  })
+  let bestMatch: OpeningEntry | null = null
+  let bestMatchedPly = -1
+  for (const entry of catalog) {
+    const finalPosition = entry.positions.at(-1)
+    if (!finalPosition) continue
+    const matchedPly = playedPositions.get(finalPosition.split(' ').slice(0, 4).join(' '))
+    if (matchedPly === undefined) continue
+    if (matchedPly > bestMatchedPly || (matchedPly === bestMatchedPly && entry.moves.length > (bestMatch?.moves.length ?? 0))) {
+      bestMatch = entry
+      bestMatchedPly = matchedPly
+    }
+  }
+  return bestMatch
+}
+
+function getPrincipalVariationSan(fen: string, pv: string[]): string[] {
+  const chess = new Chess(fen)
+  const san: string[] = []
+  for (const uci of pv) {
+    const move = chess.moves({ verbose: true }).find((candidate) => candidate.lan === uci)
+    if (!move) break
+    san.push(move.san)
+    chess.move(move)
+  }
+  return san
 }
 
 function readCandidate(line: string, sideToMove: 'w' | 'b'): CandidateMove | null {
@@ -260,10 +340,32 @@ function App() {
   const [analysisProgress, setAnalysisProgress] = useState({ done: 0, total: 0 })
   const [exploration, setExploration] = useState<Exploration | null>(null)
   const [explorationEvaluation, setExplorationEvaluation] = useState<Evaluation | null>(null)
+  const [openingCatalog, setOpeningCatalog] = useState<OpeningEntry[]>([])
+  const [openingCatalogError, setOpeningCatalogError] = useState('')
+  const [openingSearch, setOpeningSearch] = useState('')
+  const [openingSide, setOpeningSide] = useState<'all' | 'white' | 'black'>('all')
+  const [selectedLibraryOpening, setSelectedLibraryOpening] = useState('')
   const workerRef = useRef<Worker | null>(null)
   const moveListRef = useRef<HTMLDivElement | null>(null)
   const gradeCursorRef = useRef<Partial<Record<MoveGrade, number>>>({})
   const runIdRef = useRef(0)
+
+  useEffect(() => {
+    let disposed = false
+    void Promise.all(OPENING_DATA_FILES.map(async (file) => {
+      const response = await fetch(`/openings/${file}`)
+      if (!response.ok) throw new Error(`Could not load the opening catalog file ${file}.`)
+      return response.text()
+    }))
+      .then((files) => {
+        if (!disposed) setOpeningCatalog(parseOpeningCatalog(files))
+      })
+      .catch((cause: unknown) => {
+        if (!disposed) setOpeningCatalogError(cause instanceof Error ? cause.message : 'The opening catalog could not be loaded.')
+      })
+
+    return () => { disposed = true }
+  }, [])
 
   useEffect(() => {
     let worker: Worker | null = null
@@ -335,6 +437,17 @@ function App() {
   }, [boardGame])
   const currentMove = exploration?.moves.at(-1) ?? (game && selectedPly > 0 ? game.moves[selectedPly - 1] : null)
   const currentEvaluation = exploration ? explorationEvaluation ?? undefined : evaluations[selectedPly]
+  const activeMoves = useMemo(
+    () => exploration
+      ? [...(game?.moves.slice(0, exploration.anchorPly) ?? []), ...exploration.moves]
+      : game?.moves.slice(0, selectedPly) ?? [],
+    [game, selectedPly, exploration],
+  )
+  const currentOpening = useMemo(() => getOpeningForMoves(activeMoves, openingCatalog), [activeMoves, openingCatalog])
+  const completedOpening = useMemo(
+    () => game && selectedPly >= game.moves.length && !exploration ? getOpeningForMoves(game.moves, openingCatalog) : null,
+    [game, openingCatalog, selectedPly, exploration],
+  )
   const moveInsights = useMemo(() => {
     if (!game) return {}
     return Object.fromEntries(game.moves.flatMap((move, index) => {
@@ -370,8 +483,11 @@ function App() {
   const boardLabels = currentMove && currentMoveLabel ? { [currentMove.to]: currentMoveLabel } : undefined
   const topMoves = useMemo(() => (currentEvaluation?.candidates ?? []).slice(0, 3).map((candidate) => {
     const move = boardGame.moves({ verbose: true }).find((legalMove) => legalMove.lan === candidate.move)
-    return { candidate, san: move?.san ?? candidate.move }
-  }), [boardGame, currentEvaluation])
+    return { candidate, san: move?.san ?? candidate.move, pvSan: getPrincipalVariationSan(boardFen, candidate.pv) }
+  }), [boardFen, boardGame, currentEvaluation])
+  const opponentReply = currentEvaluation?.candidates[0]
+    ? getPrincipalVariationSan(boardFen, currentEvaluation.candidates[0].pv)[1]
+    : undefined
   const analysisArrows: Arrow[] = topMoves.flatMap(({ candidate }, index) => {
     const move = candidate.move
     if (move.length < 4) return []
@@ -386,10 +502,45 @@ function App() {
   const gameLabel = useMemo(() => {
     if (!game) return 'Paste a PGN to get started'
     const players = [game.headers.White, game.headers.Black]
-      .filter((player): player is string => Boolean(player))
+      .filter((player): player is string => Boolean(player && player !== '?'))
       .join(' vs ')
-    return players || game.headers.Event || 'Imported game'
+    return players || (game.headers.Event && game.headers.Event !== '?' ? game.headers.Event : 'Imported game')
   }, [game])
+  const openingGroups = useMemo(() => {
+    const groups = new Map<string, OpeningGroup>()
+    for (const entry of openingCatalog) {
+      const group = groups.get(entry.name)
+      if (group) group.variants.push(entry)
+      else groups.set(entry.name, { name: entry.name, eco: entry.eco, variants: [entry] })
+    }
+
+    return [...groups.values()].sort((first, second) => {
+      const firstTerm = POPULAR_OPENING_TERMS.findIndex((term) => first.name.toLowerCase().startsWith(term))
+      const secondTerm = POPULAR_OPENING_TERMS.findIndex((term) => second.name.toLowerCase().startsWith(term))
+      const firstRank = firstTerm < 0 ? Number.MAX_SAFE_INTEGER : firstTerm
+      const secondRank = secondTerm < 0 ? Number.MAX_SAFE_INTEGER : secondTerm
+      return firstRank - secondRank || first.name.localeCompare(second.name)
+    })
+  }, [openingCatalog])
+  const featuredOpeningGroups = useMemo(() => {
+    const featured = POPULAR_OPENING_TERMS.flatMap((term) => {
+      const family = openingGroups
+        .filter((group) => group.name.toLowerCase().startsWith(term))
+        .sort((first, second) => first.name.length - second.name.length)
+      return family[0] ? [family[0]] : []
+    })
+    return [...new Map(featured.map((group) => [group.name, group])).values()]
+  }, [openingGroups])
+  const openingGroupsToBrowse = openingSearch.trim() ? openingGroups : featuredOpeningGroups
+  const visibleOpeningGroups = useMemo(() => openingGroupsToBrowse
+    .filter((group) => openingSide === 'all'
+      || (openingSide === 'black' ? isBlackOpening(group.name) : !isBlackOpening(group.name)))
+    .filter((group) => `${group.name} ${group.eco}`.toLowerCase().includes(openingSearch.trim().toLowerCase()))
+    .slice(0, 48), [openingGroupsToBrowse, openingSearch, openingSide])
+  const selectedOpeningGroup = openingGroups.find((group) => group.name === selectedLibraryOpening)
+  const whiteShare = currentEvaluation
+    ? 100 / (1 + Math.exp(-0.004 * Math.max(-1000, Math.min(1000, evaluationAsCentipawns(currentEvaluation)))))
+    : 50
 
   function stopAnalysis() {
     runIdRef.current += 1
@@ -485,7 +636,19 @@ function App() {
   }
 
   function handleSuggestedMove(move: string) {
-    if (move.length >= 4) handleBoardMove(move.slice(0, 2), move.slice(2, 4), move[4] as PromotionPiece | undefined)
+    if (move.length < 4) return
+    const candidate = currentEvaluation?.candidates.find((line) => line.move === move)
+    if (!handleBoardMove(move.slice(0, 2), move.slice(2, 4), move[4] as PromotionPiece | undefined) || !candidate) return
+    const reply = candidate.pv[1]
+    const replyCandidate = reply ? { ...candidate, move: reply, pv: candidate.pv.slice(1), multiPv: 1 } : null
+    setExplorationEvaluation({
+      centipawns: candidate.centipawns,
+      mate: candidate.mate,
+      bestMove: reply ?? '',
+      depth: candidate.depth,
+      sideToMove: boardSide === 'w' ? 'b' : 'w',
+      candidates: replyCandidate ? [replyCandidate] : [],
+    })
   }
 
   function navigateToGrade(grade: MoveGrade) {
@@ -504,6 +667,30 @@ function App() {
   function handleImport(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     importGame()
+  }
+
+  function loadOpeningLine(entry: OpeningEntry) {
+    stopAnalysis()
+    try {
+      const parsed = parsePgn(entry.pgn)
+      parsed.headers.Event = entry.name
+      setPgn(entry.pgn)
+      setGame(parsed)
+      setSelectedPly(parsed.moves.length)
+      setEvaluations({})
+      setExploration(null)
+      setExplorationEvaluation(null)
+      setAnalysisProgress({ done: 0, total: 0 })
+      setSelectedLibraryOpening(entry.name)
+      setError('')
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not load this opening line.')
+    }
+  }
+
+  function openOpeningLibrary(name: string) {
+    setSelectedLibraryOpening(name)
+    requestAnimationFrame(() => document.getElementById('opening-library')?.scrollIntoView({ behavior: 'smooth' }))
   }
 
   function handlePrevious() {
@@ -579,45 +766,69 @@ function App() {
             {game?.headers.Result && <span className="result-pill">{game.headers.Result}</span>}
           </div>
 
-          <div className="board-frame">
-            <ChessiroCanvas
-              position={boardFen}
-              interactive={Boolean(game)}
-              turnColor={boardSide}
-              movableColor={boardSide}
-              dests={legalDests}
-              onMove={handleBoardMove}
-              lastMove={currentMove ? { from: currentMove.from, to: currentMove.to } : null}
-              arrows={analysisArrows}
-              squareLabels={boardLabels}
-              onPrevious={handlePrevious}
-              onNext={handleNext}
-              onFirst={goToFirst}
-              onLast={goToLast}
-              showAnimations={false}
-              showMargin={false}
-              boardRadius={2}
-              theme={{
-                id: 'mist-blue',
-                name: 'Mist Blue',
-                darkSquare: '#7898aa',
-                lightSquare: '#dce8ec',
-                margin: '#5e432f',
-                lastMoveHighlight: '#e5c76b',
-                selectedPiece: '#b2c988',
-              }}
-              notationVisuals={{
-                onBoardFontSize: '14px',
-                onBoardLeftOffset: '5px',
-                onBoardBottomOffset: '4px',
-                onLightSquareColor: '#7898aa',
-                onDarkSquareColor: '#dce8ec',
-                fontWeight: 600,
-                opacity: 0.9,
-              }}
-              pieces={REFERENCE_STYLE_PIECES}
-              className="analysis-board"
-            />
+          <div className="opening-status">
+            <span className="section-label">OPENING</span>
+            <strong>{currentOpening ? `${currentOpening.name} · ${currentOpening.eco}` : openingCatalog.length ? 'Not in the opening catalog yet' : 'Loading opening catalog…'}</strong>
+          </div>
+
+          <div className="board-player black-player">
+            <span className="player-color">BLACK</span>
+            <strong>{game?.headers.Black && game.headers.Black !== '?' ? game.headers.Black : 'Black'}</strong>
+          </div>
+          <div className="board-with-evaluation">
+            <div
+              className="evaluation-bar"
+              role="img"
+              aria-label={currentEvaluation ? `Evaluation: ${formatEvaluation(currentEvaluation)} from White's perspective` : 'No position evaluation yet'}
+              title={currentEvaluation ? `White ${formatEvaluation(currentEvaluation)}` : 'Analyze a position to see its evaluation'}
+            >
+              <span className="evaluation-black" style={{ height: `${100 - whiteShare}%` }} />
+              <span className="evaluation-white" style={{ height: `${whiteShare}%` }} />
+            </div>
+            <div className="board-frame">
+              <ChessiroCanvas
+                position={boardFen}
+                interactive={Boolean(game)}
+                turnColor={boardSide}
+                movableColor={boardSide}
+                dests={legalDests}
+                onMove={handleBoardMove}
+                lastMove={currentMove ? { from: currentMove.from, to: currentMove.to } : null}
+                arrows={analysisArrows}
+                squareLabels={boardLabels}
+                onPrevious={handlePrevious}
+                onNext={handleNext}
+                onFirst={goToFirst}
+                onLast={goToLast}
+                showAnimations={false}
+                showMargin={false}
+                boardRadius={2}
+                theme={{
+                  id: 'mist-blue',
+                  name: 'Mist Blue',
+                  darkSquare: '#7898aa',
+                  lightSquare: '#dce8ec',
+                  margin: '#5e432f',
+                  lastMoveHighlight: '#e5c76b',
+                  selectedPiece: '#b2c988',
+                }}
+                notationVisuals={{
+                  onBoardFontSize: '14px',
+                  onBoardLeftOffset: '5px',
+                  onBoardBottomOffset: '4px',
+                  onLightSquareColor: '#7898aa',
+                  onDarkSquareColor: '#dce8ec',
+                  fontWeight: 600,
+                  opacity: 0.9,
+                }}
+                pieces={REFERENCE_STYLE_PIECES}
+                className="analysis-board"
+              />
+            </div>
+          </div>
+          <div className="board-player white-player">
+            <span className="player-color">WHITE</span>
+            <strong>{game?.headers.White && game.headers.White !== '?' ? game.headers.White : 'White'}</strong>
           </div>
 
           {exploration && (
@@ -664,7 +875,7 @@ function App() {
             </div>
             {topMoves.length > 0 ? (
               <div className="top-lines">
-                {topMoves.map(({ candidate, san }, index) => (
+                {topMoves.map(({ candidate, san, pvSan }, index) => (
                   <button
                     className="top-line"
                     key={`${candidate.move}-${index}`}
@@ -675,7 +886,7 @@ function App() {
                     <span className={`line-rank line-rank-${index + 1}`}>{index + 1}</span>
                     <strong>{san}</strong>
                     <span className="line-score">{formatCandidateScore(candidate)}</span>
-                    <span className="line-pv">{candidate.pv.slice(1, 5).join(' ')}</span>
+                    <span className="line-pv">{pvSan.slice(1, 5).join(' ')}</span>
                   </button>
                 ))}
               </div>
@@ -683,6 +894,14 @@ function App() {
               <p className="empty-lines">{game ? 'Analyze this position to see Stockfish’s top three lines.' : 'Load a PGN to see engine suggestions.'}</p>
             )}
           </section>
+
+          {opponentReply && (
+            <div className="opponent-reply">
+              <span className="section-label">{currentEvaluation?.sideToMove === 'w' ? 'BLACK' : 'WHITE'} BEST PREDICTED REPLY</span>
+              <strong>{opponentReply}</strong>
+              <span>This is the engine’s likely reply, not necessarily a forced tactical threat.</span>
+            </div>
+          )}
 
           {game && (
             <div className="move-list-section">
@@ -803,6 +1022,12 @@ function App() {
                     </button>
                   ))}
                 </div>
+                {completedOpening && (
+                  <div className="opening-finish">
+                    <span>You played <strong>{completedOpening.name}</strong>.</span>
+                    <a href="#opening-library" onClick={() => openOpeningLibrary(completedOpening.name)}>Explore its variations →</a>
+                  </div>
+                )}
                 <p className="analysis-disclaimer">Move labels are based on Stockfish evaluation loss. Book labels match a small built-in opening-line set; brilliant moves are heuristic sacrifice detections.</p>
               </div>
             )}
@@ -814,6 +1039,95 @@ function App() {
             <p>PGN parsing uses chess.js. The board is powered by chessiro-canvas. Stockfish searches positions locally via WebAssembly.</p>
           </section>
         </aside>
+      </section>
+
+      <section className="opening-library" id="opening-library">
+        <div className="opening-library-heading">
+          <div>
+            <span className="section-label">OPENING LIBRARY</span>
+            <h2>Explore popular openings</h2>
+            <p>Browse lines for White and Black, then load a variation onto the board as a study game.</p>
+          </div>
+          <span className="opening-count">{openingCatalog.length ? `${openingGroups.length} openings` : 'Local catalog'}</span>
+        </div>
+        <div className="opening-library-controls">
+          <input
+            type="search"
+            value={openingSearch}
+            onChange={(event) => setOpeningSearch(event.target.value)}
+            placeholder="Search openings or ECO code"
+            aria-label="Search openings"
+          />
+          <div className="opening-side-tabs" aria-label="Filter opening side">
+            {([
+              ['all', 'All openings'],
+              ['white', 'White openings'],
+              ['black', 'Black defenses'],
+            ] as const).map(([side, label]) => (
+              <button
+                type="button"
+                key={side}
+                className={openingSide === side ? 'active' : ''}
+                aria-pressed={openingSide === side}
+                onClick={() => setOpeningSide(side)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <p className="opening-attribution">
+          Source: <a href="https://github.com/lichess-org/chess-openings" target="_blank" rel="noreferrer">Lichess chess-openings</a> · CC0.
+          This catalog provides lines and variations, not per-study uploader usernames.
+          <a href="/openings/COPYING.txt" target="_blank" rel="noreferrer"> License</a>
+        </p>
+        {openingCatalogError && <p className="error-message" role="alert">{openingCatalogError}</p>}
+        <div className="opening-library-layout">
+          <div className="opening-results" aria-label="Opening catalog">
+            {visibleOpeningGroups.map((group) => (
+              <button
+                type="button"
+                className={`opening-result ${selectedLibraryOpening === group.name ? 'selected' : ''}`}
+                key={group.name}
+                onClick={() => setSelectedLibraryOpening(group.name)}
+              >
+                <span className="opening-eco">{group.eco}</span>
+                <span className="opening-result-name">{group.name}</span>
+                <span className="opening-variant-count">{group.variants.length}</span>
+              </button>
+            ))}
+            {!openingCatalog.length && !openingCatalogError && <p className="empty-library">Loading local opening data…</p>}
+            {openingCatalog.length > 0 && !visibleOpeningGroups.length && <p className="empty-library">No openings match that search.</p>}
+            {visibleOpeningGroups.length === 48 && <p className="opening-list-note">Showing 48 matches. Search to narrow the list.</p>}
+          </div>
+          <div className="opening-study">
+            {selectedOpeningGroup ? (
+              <>
+                <div className="opening-study-heading">
+                  <div>
+                    <span className="section-label">{selectedOpeningGroup.eco} · OPENING STUDY</span>
+                    <h3>{selectedOpeningGroup.name}</h3>
+                  </div>
+                  <span>{selectedOpeningGroup.variants.length} lines</span>
+                </div>
+                <div className="opening-variants">
+                  {selectedOpeningGroup.variants.map((variant) => (
+                    <button type="button" className="opening-variant" key={`${variant.eco}-${variant.pgn}`} onClick={() => loadOpeningLine(variant)}>
+                      <span>{variant.pgn}</span>
+                      <strong>Study line →</strong>
+                    </button>
+                  ))}
+                </div>
+                <p className="opening-study-credit">Catalog credit: Lichess chess-openings contributors. Individual uploader names are not included in this CC0 dataset.</p>
+              </>
+            ) : (
+              <div className="opening-study-empty">
+                <span className="section-label">OPENING VARIATIONS</span>
+                <p>Select an opening to browse its available lines.</p>
+              </div>
+            )}
+          </div>
+        </div>
       </section>
 
       <footer className="footer">
