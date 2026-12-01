@@ -118,6 +118,12 @@ const POPULAR_OPENING_TERMS = [
   'réti opening', 'alekhine', 'modern defense', 'benoni defense',
 ]
 const BLACK_OPENING_PATTERN = /defen[cs]e|sicilian|french|caro.?kann|scandinavian|ale[kx]hine|pirc|modern|slav|gr[uü]nfeld|indian|petrov|philidor|dutch|benoni|owen|countergambit|counterattack|declined|accepted/i
+const DEPTH_DESCRIPTIONS: Record<number, string> = {
+  10: 'Quick checks. Useful for instant feedback, but tactical details can be missed.',
+  12: 'Balanced analysis. A good default for game review and opening study.',
+  16: 'Deeper search. More reliable lines, with noticeably more local processing.',
+  20: 'Very deep search. Most thorough option, but can take substantially longer per position.',
+}
 
 function isBlackOpening(name: string): boolean {
   const familyName = name.split(':')[0]
@@ -337,9 +343,12 @@ function App() {
   const [depth, setDepth] = useState(12)
   const [evaluations, setEvaluations] = useState<Record<number, Evaluation>>({})
   const [analyzing, setAnalyzing] = useState(false)
+  const [positionAnalyzing, setPositionAnalyzing] = useState(false)
   const [analysisProgress, setAnalysisProgress] = useState({ done: 0, total: 0 })
   const [exploration, setExploration] = useState<Exploration | null>(null)
   const [explorationEvaluation, setExplorationEvaluation] = useState<Evaluation | null>(null)
+  const [explorationEvaluations, setExplorationEvaluations] = useState<Record<string, Evaluation>>({})
+  const [showOpeningLibrary, setShowOpeningLibrary] = useState(false)
   const [openingCatalog, setOpeningCatalog] = useState<OpeningEntry[]>([])
   const [openingCatalogError, setOpeningCatalogError] = useState('')
   const [openingSearch, setOpeningSearch] = useState('')
@@ -436,7 +445,9 @@ function App() {
     return destinations
   }, [boardGame])
   const currentMove = exploration?.moves.at(-1) ?? (game && selectedPly > 0 ? game.moves[selectedPly - 1] : null)
-  const currentEvaluation = exploration ? explorationEvaluation ?? undefined : evaluations[selectedPly]
+  const currentEvaluation = exploration
+    ? explorationEvaluation ?? explorationEvaluations[exploration.fen]
+    : evaluations[selectedPly]
   const activeMoves = useMemo(
     () => exploration
       ? [...(game?.moves.slice(0, exploration.anchorPly) ?? []), ...exploration.moves]
@@ -448,6 +459,76 @@ function App() {
     () => game && selectedPly >= game.moves.length && !exploration ? getOpeningForMoves(game.moves, openingCatalog) : null,
     [game, openingCatalog, selectedPly, exploration],
   )
+
+  useEffect(() => {
+    const worker = workerRef.current
+    if (!game || !worker || engineStatus !== 'ready' || analyzing) return
+
+    const targets: { fen: string; ply?: number }[] = []
+    const addTarget = (fen: string, ply?: number) => {
+      const positionPly = ply ?? game.positions.indexOf(fen)
+      const cachedEvaluation = exploration
+        ? explorationEvaluations[fen] ?? (positionPly >= 0 ? evaluations[positionPly] : undefined)
+        : positionPly >= 0 ? evaluations[positionPly] : undefined
+      if (cachedEvaluation && (cachedEvaluation.mate !== null || cachedEvaluation.depth >= depth)) return
+      if (!targets.some((target) => target.fen === fen)) targets.push({ fen, ...(positionPly >= 0 && { ply: positionPly }) })
+    }
+
+    if (exploration) {
+      const previousMove = exploration.moves.at(-1)
+      const previousFen = previousMove?.before ?? game.positions[exploration.anchorPly]
+      addTarget(previousFen)
+      addTarget(exploration.fen)
+    } else {
+      if (selectedPly > 0) addTarget(game.positions[selectedPly - 1], selectedPly - 1)
+      addTarget(game.positions[selectedPly], selectedPly)
+    }
+    if (!targets.length) return
+
+    let cancelled = false
+    let searching = false
+    const runId = ++runIdRef.current
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        setPositionAnalyzing(true)
+        const mainlineUpdates: Record<number, Evaluation> = {}
+        const variationUpdates: Record<string, Evaluation> = {}
+        try {
+          for (const target of targets) {
+            if (cancelled || runId !== runIdRef.current) break
+            searching = true
+            const evaluation = await analyzeFen(worker, target.fen, depth)
+            searching = false
+            if (cancelled || runId !== runIdRef.current) break
+            if (target.ply !== undefined) mainlineUpdates[target.ply] = evaluation
+            if (exploration) variationUpdates[target.fen] = evaluation
+          }
+        } catch (cause) {
+          setEngineError(cause instanceof Error ? cause.message : 'Position analysis failed.')
+          setEngineStatus('error')
+        } finally {
+          if (!cancelled && runId === runIdRef.current) {
+            if (Object.keys(mainlineUpdates).length) setEvaluations((current) => ({ ...current, ...mainlineUpdates }))
+            if (Object.keys(variationUpdates).length) setExplorationEvaluations((current) => ({ ...current, ...variationUpdates }))
+            const currentVariationEvaluation = variationUpdates[exploration?.fen ?? '']
+            if (currentVariationEvaluation) setExplorationEvaluation(currentVariationEvaluation)
+            setPositionAnalyzing(false)
+          }
+        }
+      })()
+    }, 100)
+
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+      if (searching && runId === runIdRef.current) {
+        runIdRef.current += 1
+        worker.postMessage('stop')
+      }
+      setPositionAnalyzing(false)
+    }
+  }, [game, selectedPly, exploration, engineStatus, depth, analyzing, evaluations, explorationEvaluations])
+
   const moveInsights = useMemo(() => {
     if (!game) return {}
     return Object.fromEntries(game.moves.flatMap((move, index) => {
@@ -462,15 +543,32 @@ function App() {
       .filter((entry): entry is { move: Move; insight: MoveInsight } => Boolean(entry.insight)) ?? []
     const average = (color: 'w' | 'b') => {
       const side = insights.filter(({ move }) => move.color === color)
-      return side.length ? side.reduce((total, { insight }) => total + insight.accuracy, 0) / side.length : null
+      return {
+        accuracy: side.length ? side.reduce((total, { insight }) => total + insight.accuracy, 0) / side.length : null,
+        moves: side.length,
+      }
     }
-    return { white: average('w'), black: average('b'), overall: insights.length ? insights.reduce((sum, { insight }) => sum + insight.accuracy, 0) / insights.length : null }
+    return {
+      white: average('w'),
+      black: average('b'),
+      overall: insights.length ? insights.reduce((sum, { insight }) => sum + insight.accuracy, 0) / insights.length : null,
+    }
   }, [game, moveInsights])
   const gradeCounts = useMemo(() => MOVE_GRADES.reduce((counts, grade) => {
     counts[grade] = Object.values(moveInsights).filter((insight) => insight.grade === grade).length
     return counts
   }, {} as Record<MoveGrade, number>), [moveInsights])
-  const currentMoveInsight = !exploration && selectedPly > 0 ? moveInsights[selectedPly] : undefined
+  const currentMoveInsight = useMemo(() => {
+    if (!currentMove) return undefined
+    if (!exploration) return selectedPly > 0 ? moveInsights[selectedPly] : undefined
+    const before = explorationEvaluations[currentMove.before]
+      ?? evaluations[exploration.anchorPly]
+    const after = explorationEvaluations[currentMove.after]
+      ?? (exploration.fen === currentMove.after ? explorationEvaluation ?? undefined : undefined)
+    return before && after
+      ? getMoveInsight(currentMove, activeMoves, activeMoves.length - 1, before, after)
+      : undefined
+  }, [currentMove, exploration, selectedPly, moveInsights, explorationEvaluations, evaluations, explorationEvaluation, activeMoves])
   const currentMoveLabel: SquareLabel | undefined = currentMoveInsight && currentMove
     ? {
       text: GRADE_SYMBOLS[currentMoveInsight.grade],
@@ -506,6 +604,8 @@ function App() {
       .join(' vs ')
     return players || (game.headers.Event && game.headers.Event !== '?' ? game.headers.Event : 'Imported game')
   }, [game])
+  const whitePlayerName = game?.headers.White && game.headers.White !== '?' ? game.headers.White : 'White'
+  const blackPlayerName = game?.headers.Black && game.headers.Black !== '?' ? game.headers.Black : 'Black'
   const openingGroups = useMemo(() => {
     const groups = new Map<string, OpeningGroup>()
     for (const entry of openingCatalog) {
@@ -557,6 +657,7 @@ function App() {
       setEvaluations({})
       setExploration(null)
       setExplorationEvaluation(null)
+      setExplorationEvaluations({})
       setAnalysisProgress({ done: 0, total: 0 })
       setError('')
     } catch (cause) {
@@ -606,6 +707,7 @@ function App() {
       const evaluation = await analyzeFen(worker, exploration.fen, depth)
       if (runId === runIdRef.current) {
         setExplorationEvaluation(evaluation)
+        setExplorationEvaluations((current) => ({ ...current, [exploration.fen]: evaluation }))
         setAnalysisProgress({ done: 1, total: 1 })
       }
     } catch (cause) {
@@ -638,17 +740,30 @@ function App() {
   function handleSuggestedMove(move: string) {
     if (move.length < 4) return
     const candidate = currentEvaluation?.candidates.find((line) => line.move === move)
-    if (!handleBoardMove(move.slice(0, 2), move.slice(2, 4), move[4] as PromotionPiece | undefined) || !candidate) return
+    if (!candidate) return
+    const originFen = exploration?.fen ?? currentFen
+    const afterPosition = new Chess(originFen)
+    const suggestedMove = afterPosition.moves({ verbose: true }).find((legalMove) => legalMove.lan === move)
+    if (!suggestedMove) return
+    afterPosition.move(suggestedMove)
+    if (!handleBoardMove(move.slice(0, 2), move.slice(2, 4), move[4] as PromotionPiece | undefined)) return
     const reply = candidate.pv[1]
     const replyCandidate = reply ? { ...candidate, move: reply, pv: candidate.pv.slice(1), multiPv: 1 } : null
-    setExplorationEvaluation({
+    const evaluation: Evaluation = {
       centipawns: candidate.centipawns,
       mate: candidate.mate,
       bestMove: reply ?? '',
       depth: candidate.depth,
       sideToMove: boardSide === 'w' ? 'b' : 'w',
       candidates: replyCandidate ? [replyCandidate] : [],
-    })
+    }
+    const originEvaluation = currentEvaluation
+    setExplorationEvaluations((current) => ({
+      ...current,
+      ...(originEvaluation && { [originFen]: originEvaluation }),
+      [afterPosition.fen()]: evaluation,
+    }))
+    setExplorationEvaluation(evaluation)
   }
 
   function navigateToGrade(grade: MoveGrade) {
@@ -680,17 +795,26 @@ function App() {
       setEvaluations({})
       setExploration(null)
       setExplorationEvaluation(null)
+      setExplorationEvaluations({})
       setAnalysisProgress({ done: 0, total: 0 })
       setSelectedLibraryOpening(entry.name)
+      setShowOpeningLibrary(false)
       setError('')
+      requestAnimationFrame(() => document.querySelector('.workspace')?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not load this opening line.')
     }
   }
 
-  function openOpeningLibrary(name: string) {
-    setSelectedLibraryOpening(name)
+  function openOpeningLibrary(name?: string) {
+    if (name) setSelectedLibraryOpening(name)
+    setShowOpeningLibrary(true)
     requestAnimationFrame(() => document.getElementById('opening-library')?.scrollIntoView({ behavior: 'smooth' }))
+  }
+
+  function closeOpeningLibrary() {
+    setShowOpeningLibrary(false)
+    requestAnimationFrame(() => document.querySelector('.workspace')?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
   }
 
   function handlePrevious() {
@@ -742,21 +866,30 @@ function App() {
           <span className="brand-mark">♞</span>
           <span>LOCAL<span className="brand-light">CHESS</span></span>
         </a>
-        <div className={`engine-indicator ${engineStatus}`}>
-          <span className="status-dot" />
-          {engineStatus === 'ready' ? 'Stockfish ready' : engineStatus === 'error' ? 'Engine error' : 'Starting Stockfish'}
+        <div className="topbar-actions">
+          <button type="button" className="openings-nav-button" onClick={() => showOpeningLibrary ? closeOpeningLibrary() : openOpeningLibrary()}>
+            {showOpeningLibrary ? 'Back to analysis' : 'Learn openings'}
+          </button>
+          <div className={`engine-indicator ${engineStatus}`}>
+            <span className="status-dot" />
+            {engineStatus === 'ready' ? 'Stockfish ready' : engineStatus === 'error' ? 'Engine error' : 'Starting Stockfish'}
+          </div>
         </div>
       </header>
 
       <section className="page-heading">
         <div>
           <p className="eyebrow">PRIVATE BY DESIGN · RUNS ON THIS DEVICE</p>
-          <h1>Review your game.</h1>
-          <p className="subtitle">Paste a PGN, replay the moves, and analyze positions with Stockfish running locally in your browser.</p>
+          <h1>{showOpeningLibrary ? 'Learn chess openings.' : 'Review your game.'}</h1>
+          <p className="subtitle">
+            {showOpeningLibrary
+              ? 'Browse opening families and load a line to study it with your local Stockfish engine.'
+              : 'Paste a PGN, replay the moves, and analyze positions with Stockfish running locally in your browser.'}
+          </p>
         </div>
       </section>
 
-      <section className="workspace">
+      <section className="workspace" hidden={showOpeningLibrary}>
         <div className="board-panel">
           <div className="game-heading">
             <div>
@@ -773,17 +906,20 @@ function App() {
 
           <div className="board-player black-player">
             <span className="player-color">BLACK</span>
-            <strong>{game?.headers.Black && game.headers.Black !== '?' ? game.headers.Black : 'Black'}</strong>
+            <strong>{blackPlayerName}</strong>
           </div>
           <div className="board-with-evaluation">
-            <div
-              className="evaluation-bar"
-              role="img"
-              aria-label={currentEvaluation ? `Evaluation: ${formatEvaluation(currentEvaluation)} from White's perspective` : 'No position evaluation yet'}
-              title={currentEvaluation ? `White ${formatEvaluation(currentEvaluation)}` : 'Analyze a position to see its evaluation'}
-            >
-              <span className="evaluation-black" style={{ height: `${100 - whiteShare}%` }} />
-              <span className="evaluation-white" style={{ height: `${whiteShare}%` }} />
+            <div className="evaluation-column">
+              <strong className="evaluation-bar-score">{formatEvaluation(currentEvaluation)}</strong>
+              <div
+                className="evaluation-bar"
+                role="img"
+                aria-label={currentEvaluation ? `Evaluation: ${formatEvaluation(currentEvaluation)} from White's perspective` : 'No position evaluation yet'}
+                title={currentEvaluation ? `White ${formatEvaluation(currentEvaluation)}` : 'Analyze a position to see its evaluation'}
+              >
+                <span className="evaluation-black" style={{ height: `${100 - whiteShare}%` }} />
+                <span className="evaluation-white" style={{ height: `${whiteShare}%` }} />
+              </div>
             </div>
             <div className="board-frame">
               <ChessiroCanvas
@@ -828,7 +964,7 @@ function App() {
           </div>
           <div className="board-player white-player">
             <span className="player-color">WHITE</span>
-            <strong>{game?.headers.White && game.headers.White !== '?' ? game.headers.White : 'White'}</strong>
+            <strong>{whitePlayerName}</strong>
           </div>
 
           {exploration && (
@@ -853,34 +989,38 @@ function App() {
             </div>
           </div>
 
+        </div>
+
+        <aside className="review-panel">
           <div className="current-analysis">
             <div>
               <span className="section-label">BEST MOVE</span>
-              <strong className="best-move">{currentEvaluation?.bestMove || 'Analyze this position'}</strong>
+              <strong className="best-move">{currentEvaluation?.bestMove || (positionAnalyzing ? 'Analyzing position…' : 'Awaiting evaluation')}</strong>
             </div>
             <button
               type="button"
               className="secondary-button"
               onClick={analyzeCurrentPosition}
-              disabled={!game || engineStatus !== 'ready' || analyzing}
+              disabled={!game || engineStatus !== 'ready' || analyzing || positionAnalyzing}
             >
-              Analyze position
+              Analyze now
             </button>
           </div>
 
           <section className="top-lines-section" aria-label="Top engine moves">
             <div className="list-heading">
-              <span className="section-label">TOP ENGINE MOVES</span>
-              <span className="muted">{currentEvaluation ? `depth ${currentEvaluation.depth}` : 'Analyze to show lines'}</span>
+              <span className="section-label">TOP ENGINE LINES</span>
+              <span className="muted">{currentEvaluation ? `depth ${currentEvaluation.depth}` : positionAnalyzing ? 'Analyzing…' : 'Waiting for evaluation'}</span>
             </div>
             {topMoves.length > 0 ? (
               <div className="top-lines">
                 {topMoves.map(({ candidate, san, pvSan }, index) => (
                   <button
+                    type="button"
                     className="top-line"
                     key={`${candidate.move}-${index}`}
                     onClick={() => handleSuggestedMove(candidate.move)}
-                    disabled={analyzing || Boolean(exploration && boardSide !== currentEvaluation?.sideToMove)}
+                    disabled={analyzing || positionAnalyzing || Boolean(exploration && boardSide !== currentEvaluation?.sideToMove)}
                     title="Play this engine move on the board"
                   >
                     <span className={`line-rank line-rank-${index + 1}`}>{index + 1}</span>
@@ -891,7 +1031,9 @@ function App() {
                 ))}
               </div>
             ) : (
-              <p className="empty-lines">{game ? 'Analyze this position to see Stockfish’s top three lines.' : 'Load a PGN to see engine suggestions.'}</p>
+              <p className="empty-lines">
+                {positionAnalyzing ? 'Stockfish is evaluating this position…' : game ? 'Waiting for Stockfish to evaluate this position.' : 'Paste a PGN to see the played moves and engine lines.'}
+              </p>
             )}
           </section>
 
@@ -903,12 +1045,30 @@ function App() {
             </div>
           )}
 
-          {game && (
-            <div className="move-list-section">
-              <div className="list-heading">
-                <span className="section-label">MOVES</span>
-                <span className="muted">{game.moves.length} plies</span>
-              </div>
+          <div className="current-move-quality" aria-live="polite">
+            <span className="section-label">PLAYED MOVE QUALITY</span>
+            {currentMove ? (
+              currentMoveInsight ? (
+                <div className="move-quality-result">
+                  <span className={`grade-badge grade-${currentMoveInsight.grade.toLowerCase()}`}>
+                    {GRADE_SYMBOLS[currentMoveInsight.grade]} {currentMoveInsight.grade}
+                  </span>
+                  <span>{currentMove.color === 'w' ? whitePlayerName : blackPlayerName} · {currentMoveInsight.centipawnLoss} cp loss · {currentMoveInsight.accuracy.toFixed(1)}% move accuracy</span>
+                </div>
+              ) : (
+                <span className="move-quality-pending">{positionAnalyzing ? 'Evaluating the positions before and after this move…' : 'Waiting for both positions to be evaluated.'}</span>
+              )
+            ) : (
+              <span className="move-quality-pending">Select a played move to see its grade.</span>
+            )}
+          </div>
+
+          <div className="move-list-section">
+            <div className="list-heading">
+              <span className="section-label">PLAYED MOVES</span>
+              <span className="muted">{game ? `${game.moves.length} plies` : 'No game loaded'}</span>
+            </div>
+            {game ? (
               <div className="move-list" ref={moveListRef}>
                 <button
                   type="button"
@@ -943,9 +1103,11 @@ function App() {
                   )
                 })}
               </div>
-            </div>
-          )}
-        </div>
+            ) : (
+              <p className="empty-lines">Moves from your PGN will appear here.</p>
+            )}
+          </div>
+        </aside>
 
         <aside className="side-panel">
           <form className="pgn-card" onSubmit={handleImport}>
@@ -976,23 +1138,26 @@ function App() {
               </div>
               <span className={`engine-badge ${engineStatus}`}>{engineStatus === 'ready' ? 'LOCAL' : engineStatus === 'error' ? 'ERROR' : 'LOADING'}</span>
             </div>
-            <p className="card-description">Stockfish evaluates every position and move locally. Your PGN is not uploaded.</p>
+            <p className="card-description">The selected position is analyzed automatically. Use full-game analysis to grade every move. Your PGN stays on this device.</p>
 
             <label className="depth-control">
               <span>Search depth</span>
-              <select value={depth} onChange={(event) => setDepth(Number(event.target.value))} disabled={analyzing}>
+              <select value={depth} onChange={(event) => setDepth(Number(event.target.value))} disabled={analyzing || positionAnalyzing}>
                 <option value={10}>10 · quick</option>
                 <option value={12}>12 · balanced</option>
-                <option value={16}>16 · deeper</option>
-                <option value={20}>20 · deepest</option>
+                <option value={16}>16 · deep</option>
+                <option value={20}>20 · very deep</option>
               </select>
             </label>
+            <p className="depth-description">
+              Depth {depth}: {DEPTH_DESCRIPTIONS[depth]} Depth counts search plies (half-moves); higher settings use more local CPU and time. There is no fee, and duration depends on your device and position.
+            </p>
 
             <button
               type="button"
               className="primary-button analyze-button"
               onClick={() => analyzePositions(game ? game.positions.map((_, ply) => ply) : [])}
-              disabled={!game || engineStatus !== 'ready' || analyzing}
+              disabled={!game || engineStatus !== 'ready' || analyzing || positionAnalyzing}
             >
               {analyzing ? 'Analyzing…' : 'Analyze full game'}
               {!analyzing && <span aria-hidden="true">↗</span>}
@@ -1007,11 +1172,24 @@ function App() {
             {engineError && <p className="error-message" role="alert">{engineError}</p>}
             {game && (
               <div className="game-results">
-                <span className="section-label">GAME ACCURACY</span>
+                <span className="section-label">ACCURACY BY PLAYER</span>
+                <p className="accuracy-note">White and Black are scored separately from their own analyzed moves.</p>
                 <div className="accuracy-grid">
-                  <div><span>White</span><strong>{accuracySummary.white === null ? '—' : `${accuracySummary.white.toFixed(1)}%`}</strong></div>
-                  <div><span>Black</span><strong>{accuracySummary.black === null ? '—' : `${accuracySummary.black.toFixed(1)}%`}</strong></div>
-                  <div><span>Overall</span><strong>{accuracySummary.overall === null ? '—' : `${accuracySummary.overall.toFixed(1)}%`}</strong></div>
+                  <div>
+                    <span>{whitePlayerName}</span>
+                    <strong>{accuracySummary.white.accuracy === null ? '—' : `${accuracySummary.white.accuracy.toFixed(1)}%`}</strong>
+                    <small>{accuracySummary.white.moves} analyzed moves</small>
+                  </div>
+                  <div>
+                    <span>{blackPlayerName}</span>
+                    <strong>{accuracySummary.black.accuracy === null ? '—' : `${accuracySummary.black.accuracy.toFixed(1)}%`}</strong>
+                    <small>{accuracySummary.black.moves} analyzed moves</small>
+                  </div>
+                  <div>
+                    <span>Game average</span>
+                    <strong>{accuracySummary.overall === null ? '—' : `${accuracySummary.overall.toFixed(1)}%`}</strong>
+                    <small>{accuracySummary.white.moves + accuracySummary.black.moves} analyzed moves</small>
+                  </div>
                 </div>
                 <div className="grade-counts">
                   {MOVE_GRADES.map((grade) => (
@@ -1041,14 +1219,17 @@ function App() {
         </aside>
       </section>
 
-      <section className="opening-library" id="opening-library">
+      <section className="opening-library" id="opening-library" hidden={!showOpeningLibrary}>
         <div className="opening-library-heading">
           <div>
             <span className="section-label">OPENING LIBRARY</span>
             <h2>Explore popular openings</h2>
             <p>Browse lines for White and Black, then load a variation onto the board as a study game.</p>
           </div>
-          <span className="opening-count">{openingCatalog.length ? `${openingGroups.length} openings` : 'Local catalog'}</span>
+          <div className="opening-heading-actions">
+            <span className="opening-count">{openingCatalog.length ? `${openingGroups.length} openings` : 'Local catalog'}</span>
+            <button type="button" className="secondary-button" onClick={closeOpeningLibrary}>Back to analysis</button>
+          </div>
         </div>
         <div className="opening-library-controls">
           <input
