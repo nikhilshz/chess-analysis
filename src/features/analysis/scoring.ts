@@ -58,6 +58,36 @@ export function formatEvaluation(evaluation: Evaluation | undefined): string {
   return `${pawns > 0 ? '+' : ''}${pawns.toFixed(2)}`
 }
 
+export function formatEvaluationForSide(evaluation: Evaluation, color: 'w' | 'b'): string {
+  const sign = color === 'w' ? 1 : -1
+  if (evaluation.mate !== null) {
+    const mate = evaluation.mate * sign
+    return mate > 0 ? `M${mate}` : `−M${Math.abs(mate)}`
+  }
+  if (evaluation.centipawns === null) return '—'
+  const pawns = (evaluation.centipawns * sign) / 100
+  return `${pawns > 0 ? '+' : ''}${pawns.toFixed(2)}`
+}
+
+export function describeEvaluationSwing(
+  color: 'w' | 'b',
+  before: Evaluation | undefined,
+  after: Evaluation | undefined,
+): string | null {
+  if (!before || !after) return null
+  const player = color === 'w' ? 'White' : 'Black'
+  const beforeScore = formatEvaluationForSide(before, color)
+  const afterScore = formatEvaluationForSide(after, color)
+  if (before.mate !== null || after.mate !== null || before.centipawns === null || after.centipawns === null) {
+    return `${player}'s evaluation changed from ${beforeScore} to ${afterScore}.`
+  }
+
+  const swing = ((after.centipawns - before.centipawns) * (color === 'w' ? 1 : -1)) / 100
+  const signedSwing = `${swing > 0 ? '+' : swing < 0 ? '−' : ''}${Math.abs(swing).toFixed(2)}`
+  const direction = swing > 0 ? 'improved' : swing < 0 ? 'fell' : 'stayed level'
+  return `${player}'s evaluation ${direction}: ${beforeScore} → ${afterScore} (${signedSwing} pawns for ${player}).`
+}
+
 export function formatCandidateScore(candidate: CandidateMove): string {
   return formatEvaluation({
     centipawns: candidate.centipawns,

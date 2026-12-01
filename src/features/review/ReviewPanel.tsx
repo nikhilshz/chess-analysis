@@ -47,8 +47,6 @@ type EngineReviewProps = {
   boardSide: 'w' | 'b'
   engineStatus: EngineStatus
   describeEngineLine: (index: number) => string
-  opponentReply?: string
-  opponentReplyExplanation: string
   currentMove: Move | null
   currentMoveInsight?: MoveInsight
   whitePlayerName: string
@@ -100,7 +98,7 @@ export function ReviewPanel({ activeReviewTab, setActiveReviewTab, engine, moves
   const {
     game, engineLines, visibleEngineLines, positionAnalyzing, bestMoveDisplay, bestMoveExplanation,
     currentEvaluation, showMoreLines, setShowMoreLines, handleSuggestedMove, analyzing, exploration,
-    boardSide, engineStatus, describeEngineLine, opponentReply, opponentReplyExplanation, currentMove,
+    boardSide, engineStatus, describeEngineLine, currentMove,
     currentMoveInsight, whitePlayerName, blackPlayerName, playedMoveExplanation, gameResultLabel,
     completedOpening, openOpeningLibrary,
   } = engine
@@ -131,16 +129,16 @@ export function ReviewPanel({ activeReviewTab, setActiveReviewTab, engine, moves
           <section className="review-tab-content engine-review-tab" hidden={activeReviewTab !== 'engine'}>
             <div className="current-analysis">
               <div>
-                <span className="section-label">BEST MOVE</span>
+                <span className="section-label">BEST MOVE FOR THIS POSITION</span>
                 <strong className="best-move">{positionAnalyzing && !engineLines.length ? 'Analyzing position…' : bestMoveDisplay}</strong>
                 <span className="analysis-reason">{bestMoveExplanation}</span>
               </div>
               <span className="current-analysis-score">{formatEvaluation(currentEvaluation)}</span>
             </div>
 
-            <section className="top-lines-section" aria-label="Top engine moves">
+            <section className="top-lines-section" aria-label="Top engine lines for this position">
               <div className="list-heading">
-                <span className="section-label">TOP ENGINE LINES</span>
+                <span className="section-label">TOP ENGINE LINES FOR THIS POSITION</span>
                 <span className="muted">{currentEvaluation ? `depth ${currentEvaluation.depth}` : positionAnalyzing ? 'Analyzing…' : 'Waiting for evaluation'}</span>
               </div>
               <div className="top-lines">
@@ -175,12 +173,6 @@ export function ReviewPanel({ activeReviewTab, setActiveReviewTab, engine, moves
               </button>
             </section>
 
-            <div className="opponent-reply">
-              <span className="section-label">{currentEvaluation?.sideToMove === 'w' ? 'BLACK' : 'WHITE'} BEST PREDICTED REPLY</span>
-              <strong>{opponentReply ?? '—'}</strong>
-              <span>{opponentReplyExplanation}</span>
-            </div>
-
             <div className="current-move-quality" aria-live="polite">
               <span className="section-label">PLAYED MOVE QUALITY</span>
               {currentMove ? (
@@ -189,7 +181,7 @@ export function ReviewPanel({ activeReviewTab, setActiveReviewTab, engine, moves
                     <span className={`grade-badge grade-${currentMoveInsight.grade.toLowerCase()}`}>
                       {GRADE_SYMBOLS[currentMoveInsight.grade]} {currentMoveInsight.grade}
                     </span>
-                    <span>{currentMove.color === 'w' ? whitePlayerName : blackPlayerName} · {currentMoveInsight.centipawnLoss} cp loss · {currentMoveInsight.accuracy.toFixed(1)}% move accuracy</span>
+                    <span>{currentMove.color === 'w' ? whitePlayerName : blackPlayerName} played {currentMove.san} · {currentMoveInsight.centipawnLoss} cp loss · {currentMoveInsight.accuracy.toFixed(1)}% move accuracy</span>
                   </div>
                 ) : (
                   <span className="move-quality-pending">{playedMoveExplanation}</span>

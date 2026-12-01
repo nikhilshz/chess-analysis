@@ -9,6 +9,7 @@ import { analyzeFen } from '../features/engine/stockfish'
 import {
   describeMoveTactic,
   describePlayedMove,
+  describeEvaluationSwing,
   evaluationAsCentipawns,
   formatCandidateScore,
   formatEvaluation,
@@ -431,10 +432,10 @@ function App() {
       ? `Stockfish is searching this position at depth ${depth}; candidate moves will appear as results arrive.`
       : 'Select a position or make a move to see Stockfish’s recommendation.'
   const opponentReply = currentEvaluation?.candidates[0]
-    ? getPrincipalVariationSan(boardFen, currentEvaluation.candidates[0].pv)[1]
+    ? getPrincipalVariationSan(boardFen, currentEvaluation.candidates[0].pv)[0]
     : undefined
   const opponentReplyExplanation = opponentReply && engineLines[0]
-    ? `${opponentReply} follows ${engineLines[0].san} in Stockfish’s top line (${engineLines[0].pvSan.join(' ')}); it is a prediction, not a forced threat.`
+    ? `${opponentReply} is Stockfish’s top continuation for the side to move. Expected line: ${engineLines[0].pvSan.join(' ')}.`
     : positionAnalyzing
       ? 'Stockfish is searching for the opponent’s best reply.'
       : 'No predicted reply is available for this position.'
@@ -450,17 +451,29 @@ function App() {
   const bestPlayedMoveSan = currentMoveBeforeEvaluation?.bestMove && currentMove
     ? getPrincipalVariationSan(currentMove.before, [currentMoveBeforeEvaluation.bestMove])[0]
     : undefined
-  const playedMoveExplanation = !currentMove
+  const playedMoveImpact = currentMove
+    ? describeEvaluationSwing(currentMove.color, currentMoveBeforeEvaluation, currentEvaluation)
+    : null
+  const playedMoveReason = !currentMove
     ? 'Select or make a move to see why Stockfish grades it this way.'
     : !currentMoveInsight
       ? positionAnalyzing
         ? 'Stockfish is comparing the position before and after this move.'
         : 'Waiting for both positions to be evaluated.'
       : currentMoveInsight.grade === 'Book'
-        ? `Matches a catalogued opening line; the engine estimates ${currentMoveInsight.centipawnLoss} cp loss.`
+        ? `This follows a catalogued opening line. Stockfish estimates ${currentMoveInsight.centipawnLoss} cp loss for ${currentMove.san}.`
         : currentMoveBeforeEvaluation?.bestMove === currentMove.lan
-          ? `Matches Stockfish’s top move at depth ${currentMoveBeforeEvaluation.depth}, with ${currentMoveInsight.centipawnLoss} cp loss.`
-          : `Stockfish preferred ${bestPlayedMoveSan ?? 'another move'}; this move gives up ${currentMoveInsight.centipawnLoss} cp versus that line.`
+          ? `${currentMove.san} matches Stockfish’s top choice at depth ${currentMoveBeforeEvaluation.depth}.`
+          : `Stockfish preferred ${bestPlayedMoveSan ?? 'another move'} at depth ${currentMoveBeforeEvaluation?.depth ?? depth}; ${currentMove.san} gave up ${currentMoveInsight.centipawnLoss} cp versus that line.`
+  const playedMoveReply = currentMove && opponentReply
+    ? `${currentEvaluation?.sideToMove === 'w' ? 'White' : 'Black'} can best respond ${opponentReply}${engineLines[0] ? `; expected line: ${engineLines[0].pvSan.join(' ')}` : ''}.`
+    : ''
+  const playedMoveExplanation = [
+    playedMoveReason,
+    currentMove && currentMoveInsight ? describePlayedMove(currentMove) : '',
+    playedMoveImpact ?? '',
+    playedMoveReply,
+  ].filter(Boolean).join(' ')
   const analysisArrows: Arrow[] = topMoves.flatMap(({ candidate }, index) => {
     const move = candidate.move
     if (move.length < 4) return []
@@ -1180,8 +1193,6 @@ function App() {
             boardSide,
             engineStatus,
             describeEngineLine,
-            opponentReply,
-            opponentReplyExplanation,
             currentMove,
             currentMoveInsight,
             whitePlayerName,
