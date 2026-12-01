@@ -19,18 +19,18 @@ export function HomeLanding({ view, onOpenFreeAnalysis, onOpenPgnAnalysis, onOpe
 
       {view === 'home' && (
         <section className="home-options" aria-label="Choose an analysis mode">
+          <button type="button" className="home-option" onClick={onOpenPgnAnalysis}>
+            <span className="home-option-icon" aria-hidden="true">↗</span>
+            <span className="section-label">REVIEW A GAME</span>
+            <strong>Analyze your game</strong>
+            <span>Find recent Chess.com games or import a PGN to uncover mistakes and missed chances.</span>
+            <span className="home-option-arrow" aria-hidden="true">→</span>
+          </button>
           <button type="button" className="home-option" onClick={onOpenFreeAnalysis}>
             <span className="home-option-icon" aria-hidden="true">♟</span>
             <span className="section-label">PLAY & ANALYZE</span>
             <strong>Open analysis</strong>
             <span>Make moves for both sides and get instant engine feedback.</span>
-            <span className="home-option-arrow" aria-hidden="true">→</span>
-          </button>
-          <button type="button" className="home-option" onClick={onOpenPgnAnalysis}>
-            <span className="home-option-icon" aria-hidden="true">↗</span>
-            <span className="section-label">REVIEW A GAME</span>
-            <strong>Analyze your game with PGN</strong>
-            <span>Paste a game, find inaccuracies, mistakes, and missed chances.</span>
             <span className="home-option-arrow" aria-hidden="true">→</span>
           </button>
           <button type="button" className="home-option" onClick={onOpenings}>

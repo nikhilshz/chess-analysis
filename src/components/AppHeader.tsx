@@ -22,14 +22,14 @@ export function AppHeader({ activeView, engineStatus, theme, onSelectView, onTog
             {activeView === 'free'
               ? 'Open analysis'
               : activeView === 'pgn'
-                ? 'Analyze your game with PGN'
+                ? 'Analyze your game'
                 : 'Learn chess openings'}
           </strong>
           <span>
             {activeView === 'free'
               ? 'Play either side and get move-by-move Stockfish feedback.'
               : activeView === 'pgn'
-                ? 'Paste a PGN to review moves and find missed chances.'
+                ? 'Find recent public games or import a PGN for a complete review.'
                 : 'Browse opening families and load a line to study it with your local Stockfish engine.'}
           </span>
         </div>

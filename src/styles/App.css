@@ -219,7 +219,7 @@
 
 .workspace {
   display: grid;
-  grid-template-columns: minmax(0, 1.08fr) minmax(320px, 0.92fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   grid-template-areas:
     "board review"
     "pgn engine";
@@ -228,7 +228,7 @@
 }
 
 .workspace-review-only {
-  grid-template-columns: minmax(0, 1.08fr) minmax(320px, 0.92fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   grid-template-areas: "board review";
 }
 
@@ -258,6 +258,7 @@
 
 .board-panel {
   grid-area: board;
+  min-height: 0;
   padding: 22px;
 }
 
@@ -314,6 +315,21 @@
   font-weight: 800;
 }
 
+.review-analysis-status {
+  display: grid;
+  gap: 7px;
+  margin: 10px 12px 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  padding: 10px;
+}
+
+.review-analysis-status .progress-area,
+.review-analysis-status .error-message {
+  margin: 0;
+}
+
 .review-tab-content,
 .review-tab-content[hidden] {
   display: none;
@@ -328,6 +344,13 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 12px 18px 18px;
+}
+
+.accuracy-review-content {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .game-heading,
@@ -1006,7 +1029,8 @@
   padding-top: 11px;
 }
 
-.moves-review-tab {
+.review-tab-content.moves-review-tab:not([hidden]),
+.review-tab-content.accuracy-review-tab:not([hidden]) {
   overflow: hidden;
 }
 
@@ -1016,6 +1040,31 @@
   flex: 1;
   flex-direction: column;
   padding-top: 0;
+}
+
+.review-next-button {
+  display: flex;
+  width: min(100%, 240px);
+  min-height: 48px;
+  flex: 0 0 auto;
+  align-self: center;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--accent);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 800;
+  padding: 13px 22px;
+  text-align: center;
+}
+
+.review-next-button:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
 }
 
 .list-heading {
@@ -1155,8 +1204,448 @@
   padding: 20px;
 }
 
+.game-import-page {
+  display: grid;
+  gap: 18px;
+  margin-bottom: 28px;
+}
+
+.game-import-page[hidden] {
+  display: none;
+}
+
+.chesscom-import {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: 0 14px 34px rgb(9 18 14 / 8%), 0 2px 8px rgb(9 18 14 / 5%);
+  padding: 22px;
+}
+
+:root[data-theme="dark"] .chesscom-import {
+  border-color: #34423d;
+  box-shadow: 0 16px 38px rgb(0 0 0 / 18%), 0 2px 8px rgb(0 0 0 / 10%);
+}
+
+.chesscom-heading,
+.chesscom-player-summary,
+.chesscom-games-heading,
+.chesscom-game-topline,
+.chesscom-game-bottomline,
+.chesscom-game-player {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.chesscom-heading {
+  align-items: flex-start;
+  margin-bottom: 10px;
+}
+
+.chesscom-profile-link {
+  flex: 0 0 auto;
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.chesscom-profile-link:hover {
+  text-decoration: underline;
+}
+
+.chesscom-search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  max-width: 540px;
+  gap: 8px;
+}
+
+.chesscom-search input {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 11px;
+  padding: 8px 10px;
+}
+
+.chesscom-search input:focus {
+  border-color: var(--accent);
+  outline: 2px solid rgb(41 111 85 / 12%);
+}
+
+.chesscom-search .primary-button {
+  width: auto;
+  margin-top: 0;
+  padding: 9px 12px;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.chesscom-search .primary-button:disabled {
+  cursor: wait;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  clip-path: inset(50%);
+}
+
+.chesscom-player-summary {
+  justify-content: flex-start;
+  margin: 12px 0 9px;
+  flex-wrap: wrap;
+}
+
+.chesscom-player-summary img {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.chesscom-profile-details {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+}
+
+.chesscom-player-identity {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.chesscom-player-identity strong {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chesscom-player-identity span,
+.chesscom-followers {
+  color: var(--muted);
+  font-size: 9px;
+}
+
+.chesscom-followers {
+  white-space: nowrap;
+}
+
+.chesscom-profile-stats {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-left: auto;
+}
+
+.chesscom-ratings {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chesscom-rating {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  padding: 5px 7px;
+}
+
+.chesscom-rating span {
+  color: var(--muted);
+  font-size: 9px;
+}
+
+.chesscom-rating strong {
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.chesscom-games-heading {
+  margin: 14px 0 9px;
+  color: var(--text);
+  font-size: 10px;
+}
+
+.chesscom-games-actions {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.chesscom-games-actions > span {
+  color: var(--muted);
+  font-family: var(--mono);
+}
+
+.chesscom-filter-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 7px 10px;
+}
+
+.chesscom-filter-toggle:hover,
+.chesscom-filter-toggle.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.chesscom-filter-panel {
+  display: grid;
+  grid-template-columns: minmax(200px, 1.5fr) repeat(3, minmax(130px, 1fr)) auto;
+  align-items: end;
+  gap: 12px;
+  margin: 0 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  padding: 14px;
+}
+
+.chesscom-filter-panel label {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+}
+
+.chesscom-filter-panel label span {
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 750;
+}
+
+.chesscom-filter-panel input,
+.chesscom-filter-panel select {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 10px;
+  padding: 8px 9px;
+}
+
+.chesscom-reset-filters {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 9px;
+  font-weight: 700;
+  padding: 8px 4px;
+  white-space: nowrap;
+}
+
+.chesscom-reset-filters:hover {
+  color: var(--accent);
+}
+
+.chesscom-games-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  max-height: 620px;
+  gap: 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 1px 4px 2px 1px;
+}
+
+.chesscom-game {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  padding: 13px;
+  text-align: left;
+  transition: border-color 120ms ease, background 120ms ease, transform 120ms ease;
+}
+
+.chesscom-game:hover {
+  transform: translateY(-2px);
+  border-color: var(--accent);
+  background: var(--panel);
+  box-shadow: 0 10px 24px rgb(9 18 14 / 10%);
+}
+
+.chesscom-game.opened {
+  border-color: color-mix(in srgb, var(--accent) 44%, var(--line));
+}
+
+.chesscom-game-topline,
+.chesscom-game-bottomline {
+  color: var(--muted);
+  font-size: 9px;
+  text-transform: capitalize;
+}
+
+.chesscom-game-player {
+  color: var(--text);
+  font-size: 10px;
+}
+
+.chesscom-game-player strong {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 9px;
+}
+
+.chesscom-game-opening {
+  overflow: hidden;
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 9px;
+  padding: 6px 8px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chesscom-game-bottomline {
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
+  text-transform: none;
+}
+
+.chesscom-game-bottomline span:last-child {
+  color: var(--accent);
+  font-weight: 750;
+}
+
+.chesscom-result {
+  border-radius: 999px;
+  font-size: 8px;
+  font-weight: 800;
+  padding: 3px 7px;
+  text-transform: uppercase;
+}
+
+.chesscom-result.win {
+  background: rgb(82 183 136 / 14%);
+  color: #31875f;
+}
+
+.chesscom-result.draw {
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.chesscom-result.loss {
+  background: rgb(200 78 78 / 12%);
+  color: #bd4d4d;
+}
+
+.chesscom-empty {
+  margin: 0;
+  border: 1px dashed var(--line);
+  border-radius: 7px;
+  color: var(--muted);
+  font-size: 10px;
+  padding: 12px;
+  text-align: center;
+}
+
+.pgn-card {
+  grid-area: auto;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: 0 14px 34px rgb(9 18 14 / 8%), 0 2px 8px rgb(9 18 14 / 5%);
+  padding: 22px;
+}
+
 .card-heading {
   margin-bottom: 14px;
+}
+
+.pgn-import-toggle {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  padding: 0;
+  text-align: left;
+}
+
+.pgn-import-toggle:hover .pgn-import-title {
+  color: var(--accent);
+}
+
+.pgn-import-toggle.card-heading {
+  margin-bottom: 0;
+}
+
+.pgn-import-title {
+  display: block;
+  margin-top: 4px;
+  font-size: 16px;
+  font-weight: 750;
+  transition: color 120ms ease;
+}
+
+.pgn-import-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.pgn-import-chevron {
+  color: var(--muted);
+  font-size: 16px;
+  transition: transform 120ms ease;
+}
+
+.pgn-import-chevron.open {
+  transform: rotate(180deg);
+}
+
+.pgn-import-content {
+  margin-top: 14px;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
 }
 
 .card-heading h2 {
@@ -1359,6 +1848,61 @@
   border-radius: 8px;
   background: var(--surface);
   padding: 6px;
+}
+
+.full-game-review-control {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 14px;
+  margin-bottom: 0;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  padding: 12px;
+}
+
+.full-game-review-actions {
+  display: grid;
+  min-width: 148px;
+  gap: 7px;
+}
+
+.full-game-review-depth {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 750;
+}
+
+.full-game-review-depth select {
+  min-width: 64px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  padding: 5px 7px;
+}
+
+.full-game-review-copy p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.45;
+}
+
+.full-game-review-copy .reviewed-depth {
+  margin-top: 4px;
+}
+
+.full-game-review-button {
+  width: 100%;
+  justify-content: center;
+  white-space: nowrap;
 }
 
 .accuracy-trend svg {
@@ -1859,7 +2403,7 @@
   }
 
   .workspace.workspace-review-only {
-    grid-template-rows: auto;
+    grid-template-rows: minmax(0, calc(var(--board-size) + 270px));
   }
 
   .board-frame {
@@ -1920,8 +2464,21 @@
     margin: 0 auto;
   }
 
+  .chesscom-games-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .chesscom-filter-panel {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .chesscom-filter-search {
+    grid-column: 1 / -1;
+  }
+
   .review-panel {
-    height: auto;
+    height: min(76vh, 720px);
+    min-height: 420px;
   }
 
   .move-list-section {
@@ -2003,6 +2560,55 @@
 
   .board-panel {
     padding: 14px;
+  }
+
+  .chesscom-import,
+  .pgn-card {
+    padding: 16px;
+  }
+
+  .chesscom-search {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .chesscom-search .primary-button {
+    justify-content: center;
+  }
+
+  .chesscom-profile-details {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 7px;
+  }
+
+  .chesscom-profile-stats {
+    margin-left: 0;
+  }
+
+  .chesscom-games-list {
+    grid-template-columns: minmax(0, 1fr);
+    max-height: 520px;
+  }
+
+  .chesscom-filter-panel {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 11px;
+  }
+
+  .chesscom-filter-search {
+    grid-column: auto;
+  }
+
+  .chesscom-reset-filters {
+    justify-self: start;
+  }
+
+  .full-game-review-control {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .full-game-review-button {
+    width: 100%;
   }
 
   .game-heading {

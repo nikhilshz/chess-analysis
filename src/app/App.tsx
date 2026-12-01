@@ -4,7 +4,6 @@ import type { Arrow, PromotionPiece } from 'chessiro-canvas'
 import { BoardPanel } from '../features/board/BoardPanel'
 import { PgnImportPanel } from '../features/game/PgnImportPanel'
 import { AppHeader } from '../components/AppHeader'
-import { EngineSettingsPanel } from '../features/engine/EngineSettingsPanel'
 import { analyzeFen } from '../features/engine/stockfish'
 import { useStockfishEngine } from '../features/engine/useStockfishEngine'
 import {
@@ -63,7 +62,9 @@ function App() {
   const [explorationEvaluation, setExplorationEvaluation] = useState<Evaluation | null>(null)
   const [explorationEvaluations, setExplorationEvaluations] = useState<Record<string, Evaluation>>({})
   const [activeView, setActiveView] = useState<AppView>('home')
-  const [activeReviewTab, setActiveReviewTab] = useState<ReviewTab>('engine')
+  const [activeReviewTab, setActiveReviewTab] = useState<ReviewTab>('moves')
+  const [gameReviewActive, setGameReviewActive] = useState(false)
+  const [openedChessComGames, setOpenedChessComGames] = useState<Set<string>>(() => new Set())
   const [openingReturnView, setOpeningReturnView] = useState<AppView>('home')
   const [boardOrientation, setBoardOrientation] = useState<BoardOrientation>('white')
   const [theme, setTheme] = useState<AppTheme>('dark')
@@ -101,6 +102,7 @@ function App() {
       runIdRef.current += 1
       workerRef.current?.postMessage('stop')
       setAnalyzing(false)
+      setGameReviewActive(false)
       setOpeningStudyActive(false)
       setActiveView('home')
       setExploration(null)
@@ -136,10 +138,10 @@ function App() {
   )
   const currentOpening = useMemo(() => getOpeningForMoves(activeMoves, openingCatalog), [activeMoves, openingCatalog])
   const completedOpening = useMemo(
-    () => activeView === 'pgn' && game && selectedPly >= game.moves.length && !exploration
+    () => activeView === 'pgn' && !openingStudyActive && game && selectedPly >= game.moves.length && !exploration
       ? getOpeningForMoves(game.moves, openingCatalog)
       : null,
-    [activeView, game, openingCatalog, selectedPly, exploration],
+    [activeView, game, openingStudyActive, openingCatalog, selectedPly, exploration],
   )
 
   useEffect(() => {
@@ -274,7 +276,7 @@ function App() {
   const topPlayerName = boardOrientation === 'white' ? blackPlayerName : whitePlayerName
   const bottomPlayerName = boardOrientation === 'white' ? whitePlayerName : blackPlayerName
   const gameResultLabel = useMemo(() => {
-    if (!game || !game.moves.length || selectedPly < game.moves.length || exploration) return null
+    if (!game || openingStudyActive || !game.moves.length || selectedPly < game.moves.length || exploration) return null
     const finalPosition = new Chess(game.positions[game.positions.length - 1] ?? new Chess().fen())
     if (activeView === 'free') {
       if (finalPosition.isCheckmate()) return `${finalPosition.turn() === 'w' ? blackPlayerName : whitePlayerName} won by checkmate`
@@ -287,7 +289,7 @@ function App() {
     if (finalPosition.isCheckmate()) return `${finalPosition.turn() === 'w' ? blackPlayerName : whitePlayerName} won by checkmate`
     if (finalPosition.isDraw()) return 'Draw'
     return 'Result not recorded in PGN'
-  }, [activeView, game, selectedPly, exploration, whitePlayerName, blackPlayerName])
+  }, [activeView, game, openingStudyActive, selectedPly, exploration, whitePlayerName, blackPlayerName])
   const whiteShare = currentEvaluation
     ? 100 / (1 + Math.exp(-0.004 * Math.max(-1000, Math.min(1000, evaluationAsCentipawns(currentEvaluation)))))
     : 50
@@ -360,12 +362,19 @@ function App() {
       })
   }
 
-  function importGame() {
+  function importGame(pgnText = pgn, gameUrl?: string) {
     stopAnalysis()
     try {
-      const parsed = parsePgn(pgn)
+      const parsed = parsePgn(pgnText)
+      setPgn(pgnText)
       setGame(parsed)
       setActiveView('pgn')
+      setGameReviewActive(true)
+      setActiveReviewTab('moves')
+      if (gameUrl) {
+        setOpenedChessComGames((opened) => new Set(opened).add(gameUrl))
+      }
+      setOpeningStudyActive(false)
       setSelectedPly(0)
       resetAnalysisState()
       restoreSavedAnalysis(parsed)
@@ -528,6 +537,8 @@ function App() {
       restoreSavedAnalysis(parsed)
       setSelectedLibraryOpening(entry.name)
       setActiveView('pgn')
+      setActiveReviewTab('engine')
+      setGameReviewActive(false)
       setOpeningStudyActive(true)
       pushView('pgn')
       setOpeningReturnView('pgn')
@@ -559,6 +570,7 @@ function App() {
 
   function openFreeAnalysis() {
     stopAnalysis()
+    setGameReviewActive(false)
     setOpeningStudyActive(false)
     const position = new Chess()
     setGame({
@@ -566,6 +578,7 @@ function App() {
       moves: [],
       positions: [position.fen()],
     })
+    setActiveReviewTab('engine')
     setSelectedPly(0)
     resetAnalysisState()
     setError('')
@@ -575,15 +588,23 @@ function App() {
   }
 
   function openPgnAnalysis() {
-    setOpeningStudyActive(false)
-    const returningToPgn = activeView === 'pgn' || (activeView === 'openings' && openingReturnView === 'pgn')
-    if (!returningToPgn) {
-      stopAnalysis()
-      setGame(null)
-      setSelectedPly(0)
-      resetAnalysisState()
-      setError('')
+    if (activeView === 'pgn') {
+      if (gameReviewActive || openingStudyActive) {
+        stopAnalysis()
+        setGameReviewActive(false)
+        setOpeningStudyActive(false)
+        pushView('pgn')
+      }
+      return
     }
+
+    setOpeningStudyActive(false)
+    setGameReviewActive(false)
+    stopAnalysis()
+    setGame(null)
+    setSelectedPly(0)
+    resetAnalysisState()
+    setError('')
     setActiveView('pgn')
     pushView('pgn')
   }
@@ -597,6 +618,7 @@ function App() {
       openOpeningLibrary()
     } else {
       stopAnalysis()
+      setGameReviewActive(false)
       setOpeningStudyActive(false)
       setActiveView('home')
       pushView('home')
@@ -663,10 +685,20 @@ function App() {
         />
       )}
 
-      <section
-        className={`workspace ${activeView === 'free' || openingStudyActive ? 'workspace-review-only' : ''}`}
-        hidden={activeView !== 'free' && activeView !== 'pgn'}
-      >
+      {activeView === 'pgn' && (
+        <PgnImportPanel
+          hidden={gameReviewActive || openingStudyActive}
+          pgn={pgn}
+          error={error}
+          openedChessComGames={openedChessComGames}
+          onChange={setPgn}
+          onSubmit={handleImport}
+          onLoadChessComGame={(pgnText, url) => importGame(pgnText, url)}
+        />
+      )}
+
+      {(activeView === 'free' || (activeView === 'pgn' && (gameReviewActive || openingStudyActive))) && (
+      <section className={`workspace ${activeView === 'free' || openingStudyActive || gameReviewActive ? 'workspace-review-only' : ''}`}>
         <BoardPanel
           boardFen={boardFen}
           boardSide={boardSide}
@@ -722,33 +754,21 @@ function App() {
             gameResultLabel,
             completedOpening,
             openOpeningLibrary,
+            analysisProgress,
+            loadingSavedAnalysis,
+            reviewedDepth,
+            savedAnalysisDepth,
+            analysisStorageError,
+            engineError,
+            onAnalyzeFullGame: () => analyzePositions(game ? game.positions.map((_, ply) => ply) : []),
+            onStopAnalysis: stopAnalysis,
           }}
           moves={{ game, selectedPly, moveListRef, goToPly, evaluations, moveInsights }}
           accuracy={{ game, whitePlayerName, blackPlayerName, accuracySummary, navigateToGrade }}
         />
 
-        {activeView === 'pgn' && !openingStudyActive && (
-          <aside className="side-panel">
-            <PgnImportPanel pgn={pgn} error={error} onChange={setPgn} onSubmit={handleImport} />
-            <EngineSettingsPanel
-              depth={depth}
-              engineStatus={engineStatus}
-              game={game}
-              analyzing={analyzing}
-              positionAnalyzing={positionAnalyzing}
-              loadingSavedAnalysis={loadingSavedAnalysis}
-              reviewedDepth={reviewedDepth}
-              savedAnalysisDepth={savedAnalysisDepth}
-              analysisProgress={analysisProgress}
-              engineError={engineError}
-              analysisStorageError={analysisStorageError}
-              onDepthChange={setDepth}
-              onAnalyzeFullGame={() => analyzePositions(game ? game.positions.map((_, ply) => ply) : [])}
-              onStopAnalysis={stopAnalysis}
-            />
-          </aside>
-        )}
       </section>
+      )}
 
       <OpeningLibrary
         visible={activeView === 'openings'}

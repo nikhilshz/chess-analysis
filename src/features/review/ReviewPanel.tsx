@@ -54,6 +54,14 @@ type EngineReviewProps = {
   gameResultLabel: string | null
   completedOpening: OpeningEntry | null
   openOpeningLibrary: (name?: string) => void
+  analysisProgress: { done: number; total: number }
+  loadingSavedAnalysis: boolean
+  reviewedDepth: number | null
+  savedAnalysisDepth: number | null
+  analysisStorageError: string
+  engineError: string
+  onAnalyzeFullGame: () => void
+  onStopAnalysis: () => void
 }
 
 type MovesReviewProps = {
@@ -142,6 +150,8 @@ export function ReviewPanel({ activeReviewTab, setActiveReviewTab, engine, moves
     boardSide, engineStatus, describeEngineLine, currentMove,
     currentMoveInsight, whitePlayerName, blackPlayerName, playedMoveExplanation, gameResultLabel,
     bestMoveExplanation, completedOpening, openOpeningLibrary,
+    analysisProgress, loadingSavedAnalysis, reviewedDepth, savedAnalysisDepth,
+    analysisStorageError, engineError, onAnalyzeFullGame, onStopAnalysis,
   } = engine
   const { selectedPly, moveListRef, goToPly, evaluations, moveInsights } = moves
   const { accuracySummary, navigateToGrade } = accuracy
@@ -149,9 +159,9 @@ export function ReviewPanel({ activeReviewTab, setActiveReviewTab, engine, moves
         <aside className="review-panel">
           <nav className="review-tabs" aria-label="Game review sections">
             {([
-              ['engine', 'Engine analysis'],
-              ['moves', 'All moves'],
-              ['accuracy', 'Accuracy'],
+              ['moves', 'MOVES'],
+              ['accuracy', 'GAME REVIEW'],
+              ['engine', 'ANALYSIS'],
             ] as const).map(([tab, label]) => (
               <button
                 type="button"
@@ -164,6 +174,25 @@ export function ReviewPanel({ activeReviewTab, setActiveReviewTab, engine, moves
               </button>
             ))}
           </nav>
+          {(analyzing || loadingSavedAnalysis || engineError || analysisStorageError) && (
+            <section className="review-analysis-status" aria-live="polite">
+              {loadingSavedAnalysis && <span className="reviewed-depth">Checking for a saved local review…</span>}
+              {analyzing && (
+                <>
+                  <div className="progress-copy">
+                    <span>Analyzing positions</span>
+                    <span>{analysisProgress.done}/{analysisProgress.total}</span>
+                  </div>
+                  <div className="progress-track">
+                    <span style={{ width: `${analysisProgress.total ? (analysisProgress.done / analysisProgress.total) * 100 : 0}%` }} />
+                  </div>
+                  <button type="button" className="stop-button" onClick={onStopAnalysis}>Stop analysis</button>
+                </>
+              )}
+              {engineError && <p className="error-message" role="alert">{engineError}</p>}
+              {analysisStorageError && <p className="error-message" role="alert">{analysisStorageError}</p>}
+            </section>
+          )}
 
           <section className="review-tab-content engine-review-tab" hidden={activeReviewTab !== 'engine'}>
             <section className="top-lines-section" aria-label="Top engine lines for this position">
@@ -284,6 +313,43 @@ export function ReviewPanel({ activeReviewTab, setActiveReviewTab, engine, moves
           </section>
 
           <section className="review-tab-content moves-review-tab" hidden={activeReviewTab !== 'moves'}>
+            {game && game.moves.length > 0 && (
+              <section className="full-game-review-control" aria-label="Full game review">
+                <div className="full-game-review-copy">
+                  <span className="section-label">FULL GAME REVIEW</span>
+                  <p>Analyze every position to grade both players’ moves.</p>
+                  {reviewedDepth !== null && (
+                    <span className="reviewed-depth">
+                      Last reviewed at depth {reviewedDepth}{savedAnalysisDepth === reviewedDepth ? ' · saved on this device' : ''}
+                    </span>
+                  )}
+                </div>
+                <div className="full-game-review-actions">
+                  <label className="full-game-review-depth">
+                    <span>Review depth</span>
+                    <select
+                      value={depth}
+                      onChange={(event) => setDepth(Number(event.target.value))}
+                      disabled={analyzing || positionAnalyzing || loadingSavedAnalysis}
+                      aria-label="Full-game review depth"
+                    >
+                      <option value={10}>10</option>
+                      <option value={12}>12</option>
+                      <option value={16}>16</option>
+                      <option value={20}>20</option>
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    className="primary-button full-game-review-button"
+                    onClick={analyzing ? onStopAnalysis : onAnalyzeFullGame}
+                    disabled={loadingSavedAnalysis || positionAnalyzing || (!analyzing && engineStatus !== 'ready')}
+                  >
+                    {analyzing ? 'Stop analysis' : reviewedDepth !== null ? 'Analyze again' : 'Analyze full game'}
+                  </button>
+                </div>
+              </section>
+            )}
             <div className="move-list-section">
               <div className="list-heading">
                 <span className="section-label">PLAYED MOVES</span>
@@ -328,65 +394,72 @@ export function ReviewPanel({ activeReviewTab, setActiveReviewTab, engine, moves
                 <p className="empty-lines">Moves from your PGN will appear here.</p>
               )}
             </div>
+            <button type="button" className="review-next-button" onClick={() => setActiveReviewTab('accuracy')}>
+              Game review <span aria-hidden="true">→</span>
+            </button>
           </section>
 
           <section className="review-tab-content accuracy-review-tab" hidden={activeReviewTab !== 'accuracy'}>
             {game ? (
-              <div className="game-results accuracy-results">
-                <EvaluationTrend game={game} evaluations={evaluations} moveInsights={moveInsights} />
-                <div className="accuracy-players-row">
-                  <span className="accuracy-row-label">Players</span>
-                  <div className="accuracy-player-card">
-                    <span className="accuracy-player-name">{whitePlayerName}</span>
-                    <span className="accuracy-avatar" aria-hidden="true">♙</span>
-                  </div>
-                  <span aria-hidden="true" />
-                  <div className="accuracy-player-card">
-                    <span className="accuracy-player-name">{blackPlayerName}</span>
-                    <span className="accuracy-avatar" aria-hidden="true">♟</span>
+              <>
+                <div className="accuracy-review-content">
+                  <div className="game-results accuracy-results">
+                    <EvaluationTrend game={game} evaluations={evaluations} moveInsights={moveInsights} />
+                    <div className="accuracy-players-row">
+                      <span className="accuracy-row-label">Players</span>
+                      <div className="accuracy-player-card">
+                        <span className="accuracy-player-name">{whitePlayerName}</span>
+                        <span className="accuracy-avatar" aria-hidden="true">♙</span>
+                      </div>
+                      <span aria-hidden="true" />
+                      <div className="accuracy-player-card">
+                        <span className="accuracy-player-name">{blackPlayerName}</span>
+                        <span className="accuracy-avatar" aria-hidden="true">♟</span>
+                      </div>
+                    </div>
+                    <div className="accuracy-score-row">
+                      <span className="accuracy-row-label">Accuracy</span>
+                      <div className="accuracy-score-cell">
+                        <strong>{accuracySummary.white.accuracy === null ? '—' : accuracySummary.white.accuracy.toFixed(1)}</strong>
+                        <small>{accuracySummary.white.moves} moves</small>
+                      </div>
+                      <span aria-hidden="true" />
+                      <div className="accuracy-score-cell">
+                        <strong>{accuracySummary.black.accuracy === null ? '—' : accuracySummary.black.accuracy.toFixed(1)}</strong>
+                        <small>{accuracySummary.black.moves} moves</small>
+                      </div>
+                    </div>
+                    <div className="accuracy-grade-breakdown" aria-label="Move grades by player">
+                      {ACCURACY_GRADE_ORDER.map((grade) => {
+                        const whiteCount = accuracySummary.white.gradeCounts[grade]
+                        const blackCount = accuracySummary.black.gradeCounts[grade]
+                        return (
+                          <button
+                            className="accuracy-grade-row"
+                            key={grade}
+                            onClick={() => navigateToGrade(grade)}
+                            disabled={whiteCount + blackCount === 0}
+                          >
+                            <span>{grade}</span>
+                            <strong style={{ color: GRADE_COLORS[grade] }}>{whiteCount}</strong>
+                            <span className="accuracy-grade-icon" style={{ backgroundColor: GRADE_COLORS[grade] }}>
+                              {GRADE_SYMBOLS[grade]}
+                            </span>
+                            <strong style={{ color: GRADE_COLORS[grade] }}>{blackCount}</strong>
+                          </button>
+                        )
+                      })}
+                    </div>
+                    {!accuracySummary.white.moves && !accuracySummary.black.moves && (
+                      <p className="accuracy-note">Analyze the full game to calculate accuracy and move grades.</p>
+                    )}
+                    <p className="analysis-disclaimer">Move labels are based on Stockfish evaluation loss. Book labels match a small built-in opening-line set; brilliant moves are heuristic sacrifice detections.</p>
                   </div>
                 </div>
-                <div className="accuracy-score-row">
-                  <span className="accuracy-row-label">Accuracy</span>
-                  <div className="accuracy-score-cell">
-                    <strong>{accuracySummary.white.accuracy === null ? '—' : accuracySummary.white.accuracy.toFixed(1)}</strong>
-                    <small>{accuracySummary.white.moves} moves</small>
-                  </div>
-                  <span aria-hidden="true" />
-                  <div className="accuracy-score-cell">
-                    <strong>{accuracySummary.black.accuracy === null ? '—' : accuracySummary.black.accuracy.toFixed(1)}</strong>
-                    <small>{accuracySummary.black.moves} moves</small>
-                  </div>
-                </div>
-                <div className="accuracy-grade-breakdown" aria-label="Move grades by player">
-                  {ACCURACY_GRADE_ORDER.map((grade) => {
-                    const whiteCount = accuracySummary.white.gradeCounts[grade]
-                    const blackCount = accuracySummary.black.gradeCounts[grade]
-                    return (
-                    <button
-                      className="accuracy-grade-row"
-                      key={grade}
-                      onClick={() => navigateToGrade(grade)}
-                      disabled={whiteCount + blackCount === 0}
-                    >
-                      <span>{grade}</span>
-                      <strong style={{ color: GRADE_COLORS[grade] }}>{whiteCount}</strong>
-                      <span className="accuracy-grade-icon" style={{ backgroundColor: GRADE_COLORS[grade] }}>
-                        {GRADE_SYMBOLS[grade]}
-                      </span>
-                      <strong style={{ color: GRADE_COLORS[grade] }}>{blackCount}</strong>
-                    </button>
-                    )
-                  })}
-                </div>
-                {!accuracySummary.white.moves && !accuracySummary.black.moves && (
-                  <p className="accuracy-note">Analyze the full game to calculate accuracy and move grades.</p>
-                )}
-                <p className="analysis-disclaimer">Move labels are based on Stockfish evaluation loss. Book labels match a small built-in opening-line set; brilliant moves are heuristic sacrifice detections.</p>
-                <button type="button" className="primary-button accuracy-start-review" onClick={() => setActiveReviewTab('engine')}>
-                  Start review
+                <button type="button" className="review-next-button" onClick={() => setActiveReviewTab('engine')}>
+                  Analysis <span aria-hidden="true">→</span>
                 </button>
-              </div>
+              </>
             ) : (
               <p className="empty-lines">Load a PGN to see accuracy for both players.</p>
             )}
