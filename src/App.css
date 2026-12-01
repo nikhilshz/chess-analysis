@@ -215,8 +215,7 @@
   grid-template-columns: minmax(0, 1.08fr) minmax(320px, 0.92fr);
   grid-template-areas:
     "board review"
-    "pgn engine"
-    "how how";
+    "pgn engine";
   align-items: stretch;
   gap: 24px;
 }
@@ -229,8 +228,7 @@
 .board-panel,
 .review-panel,
 .pgn-card,
-.analysis-card,
-.how-card {
+.analysis-card {
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--panel);
@@ -250,7 +248,7 @@
   flex-direction: column;
   min-width: 0;
   overflow: hidden;
-  padding: 18px;
+  padding: 0;
 }
 
 .pgn-card {
@@ -261,8 +259,53 @@
   grid-area: engine;
 }
 
-.how-card {
-  grid-area: how;
+.review-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  flex: 0 0 auto;
+  gap: 5px;
+  border-bottom: 1px solid var(--line);
+  padding: 8px 10px;
+}
+
+.review-tab {
+  min-width: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 10px;
+  font-weight: 750;
+  padding: 8px 5px;
+  white-space: nowrap;
+}
+
+.review-tab:hover {
+  background: var(--surface);
+  color: var(--text);
+}
+
+.review-tab.active {
+  border-color: var(--line);
+  background: var(--surface);
+  color: var(--accent);
+}
+
+.review-tab-content,
+.review-tab-content[hidden] {
+  display: none;
+}
+
+.review-tab-content:not([hidden]) {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 12px 18px 18px;
 }
 
 .game-heading,
@@ -397,10 +440,10 @@
 .board-player {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 7px;
   width: min(100%, 650px);
   margin: 0 auto;
-  padding: 9px 0;
+  padding: 5px 0;
 }
 
 .board-player strong {
@@ -422,9 +465,9 @@
 
 .board-with-evaluation {
   display: grid;
-  grid-template-columns: 43px minmax(0, 1fr);
+  grid-template-columns: 28px minmax(0, 1fr);
   align-items: stretch;
-  gap: 7px;
+  gap: 2px;
   width: min(100%, 650px);
   margin: 0 auto;
 }
@@ -432,8 +475,8 @@
 .evaluation-column {
   display: grid;
   grid-template-rows: 15px minmax(0, 1fr);
-  justify-items: center;
-  gap: 5px;
+  justify-items: end;
+  gap: 3px;
   min-height: 0;
 }
 
@@ -442,9 +485,10 @@
   overflow: hidden;
   color: var(--text);
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: 8px;
   font-weight: 700;
   text-overflow: ellipsis;
+  text-align: right;
   white-space: nowrap;
 }
 
@@ -514,12 +558,20 @@
 }
 
 .variation-notice button {
-  border: 0;
-  background: transparent;
+  min-height: 34px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
   color: var(--accent);
   cursor: pointer;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
+  padding: 7px 12px;
+}
+
+.variation-notice button:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
 }
 
 .navigation-buttons {
@@ -582,11 +634,20 @@
 }
 
 .current-analysis {
-  min-height: 58px;
-  border-bottom: 1px solid var(--line);
+  align-items: flex-start;
+  gap: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  padding: 12px;
+}
+
+.current-analysis > div {
+  min-width: 0;
 }
 
 .current-analysis-score {
+  flex: 0 0 auto;
   color: var(--text);
   font-family: var(--mono);
   font-size: 13px;
@@ -599,6 +660,18 @@
   color: var(--text);
   font-family: var(--mono);
   font-size: 14px;
+}
+
+.analysis-reason,
+.line-reason {
+  display: block;
+  color: var(--muted);
+  font-size: 9px;
+  line-height: 1.45;
+}
+
+.analysis-reason {
+  margin-top: 5px;
 }
 
 .secondary-button {
@@ -624,8 +697,10 @@
 }
 
 .top-lines-section {
-  border-bottom: 1px solid var(--line);
-  padding: 10px 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  padding: 11px;
 }
 
 .top-lines-section .list-heading {
@@ -634,7 +709,7 @@
 
 .top-lines {
   display: grid;
-  gap: 2px;
+  gap: 5px;
 }
 
 .next-lines-button {
@@ -662,8 +737,10 @@
   grid-template-columns: 1fr auto;
   align-items: center;
   gap: 5px 12px;
-  border-bottom: 1px solid var(--line);
-  padding: 9px 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  padding: 11px;
 }
 
 .opponent-reply .section-label {
@@ -694,19 +771,24 @@
   align-items: center;
   gap: 8px;
   width: 100%;
-  border: 1px solid transparent;
+  border: 1px solid var(--line);
   border-radius: 6px;
-  background: transparent;
+  background: var(--panel);
   color: var(--text);
   cursor: pointer;
   min-height: 30px;
-  padding: 4px 6px;
+  padding: 7px 6px;
   text-align: left;
 }
 
+.line-reason {
+  grid-column: 1 / -1;
+  padding: 0 2px 2px;
+}
+
 .top-line:hover:not(:disabled) {
-  border-color: var(--line);
-  background: var(--surface);
+  border-color: var(--accent);
+  background: var(--accent-soft);
 }
 
 .top-line:disabled {
@@ -776,8 +858,10 @@
 .current-move-quality {
   display: grid;
   gap: 8px;
-  border-bottom: 1px solid var(--line);
-  padding: 10px 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  padding: 11px;
 }
 
 .move-quality-result {
@@ -803,6 +887,11 @@
   padding-top: 11px;
 }
 
+.moves-review-tab .move-list-section {
+  display: block;
+  flex: 0 0 auto;
+}
+
 .list-heading {
   margin-bottom: 6px;
 }
@@ -822,12 +911,18 @@
   padding-right: 3px;
 }
 
+.moves-review-tab .move-list {
+  flex: 0 0 auto;
+  overflow: visible;
+}
+
 .move-item {
   display: flex;
   align-items: center;
   gap: 5px;
   min-width: 0;
   border: 1px solid transparent;
+  border-bottom-color: var(--line);
   border-radius: 5px;
   background: transparent;
   color: var(--text);
@@ -923,8 +1018,7 @@
 }
 
 .pgn-card,
-.analysis-card,
-.how-card {
+.analysis-card {
   padding: 20px;
 }
 
@@ -1125,9 +1219,16 @@
 .accuracy-grid > div {
   display: grid;
   gap: 3px;
+  border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--surface);
   padding: 9px;
+}
+
+.accuracy-review-tab .game-results {
+  margin-top: 0;
+  border-top: 0;
+  padding-top: 0;
 }
 
 .accuracy-grid span {
@@ -1237,30 +1338,6 @@
   font-size: 10px;
   padding: 0;
   text-decoration: underline;
-}
-
-.privacy-note {
-  margin-top: 17px;
-  color: var(--muted);
-  font-size: 10px;
-}
-
-.privacy-note span {
-  margin-right: 5px;
-  color: #52b788;
-  font-size: 8px;
-}
-
-.how-card {
-  background: var(--surface);
-  box-shadow: none;
-}
-
-.how-card p {
-  margin: 9px 0 0;
-  color: var(--muted);
-  font-size: 11px;
-  line-height: 1.65;
 }
 
 .opening-library {
@@ -1542,8 +1619,20 @@
 }
 
 @media (min-width: 861px) {
+  .board-panel {
+    --board-size: min(620px, max(280px, calc(100dvh - 370px)));
+  }
+
   .board-frame {
-    width: min(100%, 620px, max(280px, calc(100dvh - 370px)));
+    width: min(100%, var(--board-size));
+  }
+
+  .board-player {
+    width: min(100%, var(--board-size));
+  }
+
+  .board-with-evaluation {
+    width: min(100%, calc(var(--board-size) + 30px));
   }
 }
 
@@ -1562,8 +1651,7 @@
       "board"
       "review"
       "pgn"
-      "engine"
-      "how";
+      "engine";
   }
 
   .opening-library-layout {
@@ -1579,8 +1667,7 @@
 
   .review-panel,
   .pgn-card,
-  .analysis-card,
-  .how-card {
+  .analysis-card {
     width: 100%;
     max-width: 660px;
     margin: 0 auto;
