@@ -32,6 +32,8 @@ type AccuracySummary = {
 
 type EngineReviewProps = {
   game: ImportedGame | null
+  depth: number
+  setDepth: Dispatch<SetStateAction<number>>
   visibleEngineLines: EngineLine[]
   positionAnalyzing: boolean
   currentEvaluation?: Evaluation
@@ -135,7 +137,7 @@ function EvaluationTrend({
 
 export function ReviewPanel({ activeReviewTab, setActiveReviewTab, engine, moves, accuracy }: ReviewPanelProps) {
   const {
-    game, visibleEngineLines, positionAnalyzing,
+    game, depth, setDepth, visibleEngineLines, positionAnalyzing,
     currentEvaluation, showMoreLines, setShowMoreLines, handleSuggestedMove, analyzing, exploration,
     boardSide, engineStatus, describeEngineLine, currentMove,
     currentMoveInsight, whitePlayerName, blackPlayerName, playedMoveExplanation, gameResultLabel,
@@ -167,7 +169,19 @@ export function ReviewPanel({ activeReviewTab, setActiveReviewTab, engine, moves
             <section className="top-lines-section" aria-label="Top engine lines for this position">
               <div className="list-heading">
                 <span className="section-label">TOP ENGINE LINES FOR THIS POSITION</span>
-                <span className="muted">{currentEvaluation ? `depth ${currentEvaluation.depth}` : positionAnalyzing ? 'Analyzing…' : 'Waiting for evaluation'}</span>
+                <label className="engine-depth-control">
+                  <span className="muted">{positionAnalyzing ? 'Analyzing…' : 'Depth'}</span>
+                  <select
+                    value={depth}
+                    onChange={(event) => setDepth(Number(event.target.value))}
+                    aria-label="Engine search depth"
+                  >
+                    <option value={10}>10</option>
+                    <option value={12}>12</option>
+                    <option value={16}>16</option>
+                    <option value={20}>20</option>
+                  </select>
+                </label>
               </div>
               <div className="top-lines">
                 {Array.from({ length: showMoreLines ? 6 : 3 }, (_, index) => {
@@ -175,20 +189,42 @@ export function ReviewPanel({ activeReviewTab, setActiveReviewTab, engine, moves
                   const engineLineIndex = index
                   const lineRank = index + 1
                   return (
-                    <button
-                      type="button"
+                    <div
                       className={`top-line ${line ? '' : 'top-line-placeholder'}`}
                       key={index}
-                      onClick={() => line && handleSuggestedMove(line.candidate.move)}
-                      disabled={!line || analyzing || positionAnalyzing || Boolean(exploration && boardSide !== currentEvaluation?.sideToMove)}
-                      title={line ? 'Play this engine move on the board' : 'Engine line is being evaluated'}
                     >
                       <span className={`line-rank line-rank-${lineRank}`}>{lineRank}</span>
                       <strong>{line?.san ?? '—'}</strong>
                       <span className="line-score">{line ? formatCandidateScore(line.candidate) : '—'}</span>
+                      {line && (
+                        <span
+                          className={`line-strength line-strength-${lineRank}`}
+                          aria-label={`Move confidence ${Math.max(8, Math.min(100, 100 - engineLineIndex * 18))}%`}
+                        >
+                          <span
+                            style={{
+                              width: `${Math.max(8, Math.min(100, 100 - engineLineIndex * 18))}%`,
+                            }}
+                          />
+                        </span>
+                      )}
                       <span className="line-pv">{line?.pvSan.slice(1, 5).join(' ') ?? ' '}</span>
+                      {line ? (
+                        <button
+                          type="button"
+                          className="line-play-button"
+                          onClick={() => handleSuggestedMove(line.candidate.move)}
+                          disabled={analyzing || positionAnalyzing || Boolean(exploration && boardSide !== currentEvaluation?.sideToMove)}
+                          title={`Play ${line.san} on the board`}
+                          aria-label={`Play ${line.san} on the board`}
+                        >
+                          <span aria-hidden="true">▶</span>
+                        </button>
+                      ) : (
+                        <span className="line-play-placeholder" aria-hidden="true" />
+                      )}
                       <span className="line-reason">{describeEngineLine(engineLineIndex)}</span>
-                    </button>
+                    </div>
                   )
                 })}
               </div>

@@ -100,7 +100,6 @@ export function BoardPanel({
       </div>
 
       <div className={`board-player ${boardOrientation === 'white' ? 'black-player' : 'white-player'}`}>
-        <span className="player-color">{boardOrientation === 'white' ? 'BLACK' : 'WHITE'}</span>
         <strong>{topPlayerName}</strong>
       </div>
       <div className="board-with-evaluation">
@@ -125,50 +124,61 @@ export function BoardPanel({
             )}
           </div>
         </div>
-        <div className="board-frame">
-          <ChessiroCanvas
-            position={boardFen}
-            interactive={Boolean(game)}
-            orientation={boardOrientation}
-            turnColor={boardSide}
-            movableColor={boardSide}
-            dests={legalDests}
-            onMove={onBoardMove}
-            lastMove={currentMove ? { from: currentMove.from, to: currentMove.to } : null}
-            arrows={analysisArrows}
-            squareLabels={boardLabels}
-            onPrevious={onPrevious}
-            onNext={onNext}
-            onFirst={onFirst}
-            onLast={onLast}
-            showAnimations={false}
-            showMargin={false}
-            boardRadius={2}
-            theme={{
-              id: 'mist-blue',
-              name: 'Mist Blue',
-              darkSquare: '#7898aa',
-              lightSquare: '#dce8ec',
-              margin: '#ffffff',
-              lastMoveHighlight: '#e5c76b',
-              selectedPiece: '#b2c988',
-            }}
-            notationVisuals={{
-              onBoardFontSize: '14px',
-              onBoardLeftOffset: '5px',
-              onBoardBottomOffset: '4px',
-              onLightSquareColor: '#7898aa',
-              onDarkSquareColor: '#dce8ec',
-              fontWeight: 600,
-              opacity: 0.9,
-            }}
-            pieces={REFERENCE_STYLE_PIECES}
-            className="analysis-board"
-          />
+        <div className="board-coordinate-wrap">
+          <div className="board-frame">
+            <ChessiroCanvas
+              position={boardFen}
+              interactive={Boolean(game)}
+              orientation={boardOrientation}
+              turnColor={boardSide}
+              movableColor={boardSide}
+              dests={legalDests}
+              onMove={onBoardMove}
+              lastMove={currentMove ? { from: currentMove.from, to: currentMove.to } : null}
+              arrows={analysisArrows}
+              squareLabels={boardLabels}
+              onPrevious={onPrevious}
+              onNext={onNext}
+              onFirst={onFirst}
+              onLast={onLast}
+              showAnimations={false}
+              showMargin={false}
+              boardRadius={2}
+              theme={{
+                id: 'mist-blue',
+                name: 'Mist Blue',
+                darkSquare: '#7898aa',
+                lightSquare: '#dce8ec',
+                margin: '#ffffff',
+                lastMoveHighlight: '#e5c76b',
+                selectedPiece: '#b2c988',
+              }}
+              notationVisuals={{
+                onBoardFontSize: '0px',
+                onBoardLeftOffset: '5px',
+                onBoardBottomOffset: '4px',
+                onLightSquareColor: '#7898aa',
+                onDarkSquareColor: '#dce8ec',
+                fontWeight: 600,
+                opacity: 0.9,
+              }}
+              pieces={REFERENCE_STYLE_PIECES}
+              className="analysis-board"
+            />
+          </div>
+          <div className="board-rank-labels" aria-hidden="true">
+            {(boardOrientation === 'white' ? ['8', '7', '6', '5', '4', '3', '2', '1'] : ['1', '2', '3', '4', '5', '6', '7', '8']).map((rank) => (
+              <span key={rank}>{rank}</span>
+            ))}
+          </div>
+          <div className="board-file-labels" aria-hidden="true">
+            {(boardOrientation === 'white' ? ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'] : ['h', 'g', 'f', 'e', 'd', 'c', 'b', 'a']).map((file) => (
+              <span key={file}>{file}</span>
+            ))}
+          </div>
         </div>
       </div>
       <div className={`board-player ${boardOrientation === 'white' ? 'white-player' : 'black-player'}`}>
-        <span className="player-color">{boardOrientation === 'white' ? 'WHITE' : 'BLACK'}</span>
         <strong>{bottomPlayerName}</strong>
       </div>
 

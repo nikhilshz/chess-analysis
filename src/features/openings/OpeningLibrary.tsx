@@ -37,11 +37,6 @@ export function OpeningLibrary({
   return (
     <section className="opening-library" id="opening-library" hidden={!visible}>
       <div className="opening-library-heading">
-        <div>
-          <span className="section-label">OPENING LIBRARY</span>
-          <h2>Explore popular openings</h2>
-          <p>Browse lines for White and Black, then load a variation onto the board as a study game.</p>
-        </div>
         <div className="opening-heading-actions">
           <span className="opening-count">{catalogCount ? `${openingCount} openings` : 'Local catalog'}</span>
           <button type="button" className="secondary-button" onClick={onClose}>Back to analysis</button>
@@ -73,11 +68,6 @@ export function OpeningLibrary({
           ))}
         </div>
       </div>
-      <p className="opening-attribution">
-        Source: <a href="https://github.com/lichess-org/chess-openings" target="_blank" rel="noreferrer">Lichess chess-openings</a> · CC0.
-        This catalog provides lines and variations, not per-study uploader usernames.
-        <a href="/openings/COPYING.txt" target="_blank" rel="noreferrer"> License</a>
-      </p>
       {openingCatalogError && <p className="error-message" role="alert">{openingCatalogError}</p>}
       <div className="opening-library-layout">
         <div className="opening-results" aria-label="Opening catalog">

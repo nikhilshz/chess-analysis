@@ -8,16 +8,14 @@ type HomeLandingProps = {
 export function HomeLanding({ view, onOpenFreeAnalysis, onOpenPgnAnalysis, onOpenings }: HomeLandingProps) {
   return (
     <>
-      <section className="page-heading">
+      {view === 'home' && <section className="page-heading">
         <div>
-          <h1>{view === 'home' ? 'Your chess, your way.' : 'Learn chess openings.'}</h1>
+          <h1>Free for all.</h1>
           <p className="subtitle">
-            {view === 'home'
-              ? 'Choose a way to explore, review, or learn with your local chess engine.'
-              : 'Browse opening families and load a line to study it with your local Stockfish engine.'}
+            Explore, review, or learn with your local chess engine.
           </p>
         </div>
-      </section>
+      </section>}
 
       {view === 'home' && (
         <section className="home-options" aria-label="Choose an analysis mode">

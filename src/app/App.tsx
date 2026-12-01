@@ -66,7 +66,8 @@ function App() {
   const [activeReviewTab, setActiveReviewTab] = useState<ReviewTab>('engine')
   const [openingReturnView, setOpeningReturnView] = useState<AppView>('home')
   const [boardOrientation, setBoardOrientation] = useState<BoardOrientation>('white')
-  const [theme, setTheme] = useState<AppTheme>('light')
+  const [theme, setTheme] = useState<AppTheme>('dark')
+  const [openingStudyActive, setOpeningStudyActive] = useState(false)
   const {
     catalog: openingCatalog,
     catalogError: openingCatalogError,
@@ -94,6 +95,21 @@ function App() {
   useEffect(() => {
     document.documentElement.dataset.theme = theme
   }, [theme])
+
+  useEffect(() => {
+    const handlePopState = () => {
+      runIdRef.current += 1
+      workerRef.current?.postMessage('stop')
+      setAnalyzing(false)
+      setOpeningStudyActive(false)
+      setActiveView('home')
+      setExploration(null)
+      setExplorationEvaluation(null)
+    }
+    window.addEventListener('popstate', handlePopState)
+    window.history.replaceState({ nikchessView: 'home' }, '', window.location.href)
+    return () => window.removeEventListener('popstate', handlePopState)
+  }, [workerRef])
 
   const currentFen = game?.positions[selectedPly] ?? new Chess().fen()
   const boardFen = exploration?.fen ?? currentFen
@@ -280,6 +296,10 @@ function App() {
     runIdRef.current += 1
     workerRef.current?.postMessage('stop')
     setAnalyzing(false)
+  }
+
+  function pushView(view: AppView) {
+    window.history.pushState({ nikchessView: view }, '', window.location.href)
   }
 
   function resetAnalysisState() {
@@ -508,6 +528,8 @@ function App() {
       restoreSavedAnalysis(parsed)
       setSelectedLibraryOpening(entry.name)
       setActiveView('pgn')
+      setOpeningStudyActive(true)
+      pushView('pgn')
       setOpeningReturnView('pgn')
       setError('')
       requestAnimationFrame(() => document.querySelector('.workspace')?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
@@ -517,14 +539,18 @@ function App() {
   }
 
   function openOpeningLibrary(name?: string) {
+    setOpeningStudyActive(false)
     if (name) setSelectedLibraryOpening(name)
     if (activeView !== 'openings') setOpeningReturnView(activeView)
     setActiveView('openings')
+    pushView('openings')
     requestAnimationFrame(() => document.getElementById('opening-library')?.scrollIntoView({ behavior: 'smooth' }))
   }
 
   function closeOpeningLibrary() {
+    setOpeningStudyActive(false)
     setActiveView(openingReturnView)
+    pushView(openingReturnView)
     requestAnimationFrame(() => {
       const selector = openingReturnView === 'home' ? '.home-options' : '.workspace'
       document.querySelector(selector)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -533,6 +559,7 @@ function App() {
 
   function openFreeAnalysis() {
     stopAnalysis()
+    setOpeningStudyActive(false)
     const position = new Chess()
     setGame({
       headers: { White: 'You', Black: 'Opponent', Result: '*' },
@@ -543,10 +570,12 @@ function App() {
     resetAnalysisState()
     setError('')
     setActiveView('free')
+    pushView('free')
     requestAnimationFrame(() => document.querySelector('.workspace')?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
   }
 
   function openPgnAnalysis() {
+    setOpeningStudyActive(false)
     const returningToPgn = activeView === 'pgn' || (activeView === 'openings' && openingReturnView === 'pgn')
     if (!returningToPgn) {
       stopAnalysis()
@@ -556,6 +585,7 @@ function App() {
       setError('')
     }
     setActiveView('pgn')
+    pushView('pgn')
   }
 
   function selectView(view: AppView) {
@@ -567,7 +597,9 @@ function App() {
       openOpeningLibrary()
     } else {
       stopAnalysis()
+      setOpeningStudyActive(false)
       setActiveView('home')
+      pushView('home')
     }
   }
 
@@ -631,7 +663,10 @@ function App() {
         />
       )}
 
-      <section className="workspace" hidden={activeView !== 'free' && activeView !== 'pgn'}>
+      <section
+        className={`workspace ${activeView === 'free' || openingStudyActive ? 'workspace-review-only' : ''}`}
+        hidden={activeView !== 'free' && activeView !== 'pgn'}
+      >
         <BoardPanel
           boardFen={boardFen}
           boardSide={boardSide}
@@ -665,6 +700,8 @@ function App() {
           setActiveReviewTab={setActiveReviewTab}
           engine={{
             game,
+            depth,
+            setDepth,
             visibleEngineLines,
             positionAnalyzing,
             currentEvaluation,
@@ -690,25 +727,27 @@ function App() {
           accuracy={{ game, whitePlayerName, blackPlayerName, accuracySummary, navigateToGrade }}
         />
 
-        <aside className="side-panel">
-          <PgnImportPanel pgn={pgn} error={error} onChange={setPgn} onSubmit={handleImport} />
-          <EngineSettingsPanel
-            depth={depth}
-            engineStatus={engineStatus}
-            game={game}
-            analyzing={analyzing}
-            positionAnalyzing={positionAnalyzing}
-            loadingSavedAnalysis={loadingSavedAnalysis}
-            reviewedDepth={reviewedDepth}
-            savedAnalysisDepth={savedAnalysisDepth}
-            analysisProgress={analysisProgress}
-            engineError={engineError}
-            analysisStorageError={analysisStorageError}
-            onDepthChange={setDepth}
-            onAnalyzeFullGame={() => analyzePositions(game ? game.positions.map((_, ply) => ply) : [])}
-            onStopAnalysis={stopAnalysis}
-          />
-        </aside>
+        {activeView === 'pgn' && !openingStudyActive && (
+          <aside className="side-panel">
+            <PgnImportPanel pgn={pgn} error={error} onChange={setPgn} onSubmit={handleImport} />
+            <EngineSettingsPanel
+              depth={depth}
+              engineStatus={engineStatus}
+              game={game}
+              analyzing={analyzing}
+              positionAnalyzing={positionAnalyzing}
+              loadingSavedAnalysis={loadingSavedAnalysis}
+              reviewedDepth={reviewedDepth}
+              savedAnalysisDepth={savedAnalysisDepth}
+              analysisProgress={analysisProgress}
+              engineError={engineError}
+              analysisStorageError={analysisStorageError}
+              onDepthChange={setDepth}
+              onAnalyzeFullGame={() => analyzePositions(game ? game.positions.map((_, ply) => ply) : [])}
+              onStopAnalysis={stopAnalysis}
+            />
+          </aside>
+        )}
       </section>
 
       <OpeningLibrary
@@ -727,10 +766,6 @@ function App() {
         onLoadLine={loadOpeningLine}
         onClose={closeOpeningLibrary}
       />
-      <footer className="footer">
-        <span>NIKCHESS</span>
-        <span>Stockfish is distributed under GPL-3.0 · See <a href="/engines/LICENSE" target="_blank" rel="noreferrer">license</a></span>
-      </footer>
     </main>
   )
 }

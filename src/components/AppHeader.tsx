@@ -9,30 +9,49 @@ type AppHeaderProps = {
 }
 
 export function AppHeader({ activeView, engineStatus, theme, onSelectView, onToggleTheme }: AppHeaderProps) {
+  const hasModeHeading = activeView !== 'home'
   return (
-    <header className={`topbar ${activeView === 'free' || activeView === 'pgn' ? 'has-mode-heading' : ''}`}>
+    <header className={`topbar ${hasModeHeading ? 'has-mode-heading' : ''}`}>
       <a className="brand" href="#home" aria-label="NIKCHESS home" onClick={(event) => { event.preventDefault(); onSelectView('home') }}>
         <span className="brand-mark">♞</span>
         <span>NIK<span className="brand-light">CHESS</span></span>
       </a>
-      {(activeView === 'free' || activeView === 'pgn') && (
+      {hasModeHeading && (
         <div className="active-mode-heading">
-          <strong>{activeView === 'free' ? 'Open analysis' : 'Analyze your game with PGN'}</strong>
+          <strong>
+            {activeView === 'free'
+              ? 'Open analysis'
+              : activeView === 'pgn'
+                ? 'Analyze your game with PGN'
+                : 'Learn chess openings'}
+          </strong>
           <span>
             {activeView === 'free'
               ? 'Play either side and get move-by-move Stockfish feedback.'
-              : 'Paste a PGN to review moves and find missed chances.'}
+              : activeView === 'pgn'
+                ? 'Paste a PGN to review moves and find missed chances.'
+                : 'Browse opening families and load a line to study it with your local Stockfish engine.'}
           </span>
         </div>
       )}
       <div className="topbar-actions">
-        {activeView !== 'home' && (
-          <nav className="mode-nav" aria-label="Analysis modes">
-            {activeView !== 'free' && <button type="button" className="mode-nav-button" onClick={() => onSelectView('free')}>Open analysis</button>}
-            {activeView !== 'pgn' && <button type="button" className="mode-nav-button" onClick={() => onSelectView('pgn')}>Analyze your game</button>}
-            {activeView !== 'openings' && <button type="button" className="mode-nav-button" onClick={() => onSelectView('openings')}>Learn openings</button>}
-          </nav>
-        )}
+        <nav className="mode-nav" aria-label="Analysis modes">
+          {([
+            ['pgn', 'Analyze your game'],
+            ['free', 'Open analysis'],
+            ['openings', 'Learn openings'],
+          ] as const).map(([view, label]) => (
+            <button
+              type="button"
+              key={view}
+              className={`mode-nav-button ${activeView === view ? 'active' : ''}`}
+              aria-current={activeView === view ? 'page' : undefined}
+              onClick={() => onSelectView(view)}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
         <button
           type="button"
           className="theme-toggle"
