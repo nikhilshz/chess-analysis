@@ -1,8 +1,9 @@
-import { useEffect, type Dispatch, type RefObject, type SetStateAction } from 'react'
+import { Fragment, useEffect, type Dispatch, type RefObject, type SetStateAction } from 'react'
 import type { Move } from 'chess.js'
 import { formatCandidateScore, formatEvaluation, GRADE_COLORS, GRADE_SYMBOLS } from '../analysis/scoring'
 import type {
   CandidateMove,
+  AnalysisVariationNode,
   EngineStatus,
   Evaluation,
   Exploration,
@@ -75,6 +76,10 @@ type MovesReviewProps = {
   onPrevious: () => void
   evaluations: Record<number, Evaluation>
   moveInsights: Record<number, MoveInsight>
+  analysisVariations: Record<number, AnalysisVariationNode[]>
+  onResumeAnalysisVariation: (anchorPly: number, moves: Move[]) => void
+  expandedVariations: Record<string, boolean>
+  onToggleAnalysisVariation: (key: string) => void
 }
 
 type AccuracyReviewProps = {
@@ -147,6 +152,113 @@ function EvaluationTrend({
   )
 }
 
+function AnalysisVariationNodes({
+  anchorPly,
+  nodes,
+  path,
+  onResume,
+  expandedVariations,
+  toggleVariation,
+  activeVariationMoves,
+}: {
+  anchorPly: number
+  nodes: AnalysisVariationNode[]
+  path: Move[]
+  onResume: (anchorPly: number, moves: Move[]) => void
+  expandedVariations: Record<string, boolean>
+  toggleVariation: (key: string) => void
+  activeVariationMoves: Move[]
+}) {
+  return (
+    <div className="analysis-variation-branches">
+      {nodes.map((node) => {
+        const line: Move[] = []
+        let lastNode = node
+        let linePath = path
+        while (lastNode) {
+          line.push(lastNode.move)
+          linePath = [...linePath, lastNode.move]
+          if (lastNode.children.length !== 1) break
+          lastNode = lastNode.children[0]
+        }
+        const startPly = anchorPly + path.length
+        const collapsedRowMoveCount = startPly % 2 === 0 ? 2 : 1
+        const branchKey = `${anchorPly}:${[...path, node.move].map((move) => move.lan).join('.')}`
+        const isExpanded = Boolean(expandedVariations[branchKey])
+        const hasContinuation = line.length > collapsedRowMoveCount || lastNode.children.length > 1
+        const visibleLine = isExpanded ? line : line.slice(0, collapsedRowMoveCount)
+        const rowCount = Math.ceil(((startPly % 2) + visibleLine.length) / 2)
+
+        return (
+          <div className="analysis-variation-branch" key={node.move.lan}>
+            <div className="analysis-variation-line">
+              {Array.from({ length: rowCount }, (_, pairIndex) => {
+                const turnStart = (Math.floor(startPly / 2) + pairIndex) * 2
+                const whiteIndex = turnStart - startPly
+                const blackIndex = whiteIndex + 1
+                const whiteMove = whiteIndex >= 0 && whiteIndex < visibleLine.length ? visibleLine[whiteIndex] : undefined
+                const blackMove = blackIndex >= 0 && blackIndex < visibleLine.length ? visibleLine[blackIndex] : undefined
+                const moveNumber = Math.floor(turnStart / 2) + 1
+                const renderMove = (rowMove: Move | undefined, rowIndex: number) => {
+                  if (!rowMove) return <span className="move-pair-empty" key={`empty-${pairIndex}`} aria-hidden="true" />
+                  const movePath = [...path, ...line.slice(0, rowIndex + 1)]
+                  const isSelected = activeVariationMoves.length === movePath.length
+                    && activeVariationMoves.every((move, index) => move.lan === movePath[index].lan)
+
+                  return (
+                    <span className="move-variation-move-cell" key={`${rowIndex}-${rowMove.lan}`}>
+                      <button
+                        type="button"
+                        className={`move-variation-move ${isSelected ? 'selected' : ''}`}
+                        aria-label={`Resume variation at ${rowMove.san}`}
+                        aria-current={isSelected ? 'step' : undefined}
+                        title={`Resume analysis line: ${movePath.map((item) => item.san).join(' ')}`}
+                        onClick={() => onResume(anchorPly, movePath)}
+                      >
+                        {rowMove.san}
+                      </button>
+                      {rowIndex === 0 && hasContinuation && (
+                        <button
+                          type="button"
+                          className="move-variation-toggle"
+                          aria-label={isExpanded ? 'Collapse variation' : 'Expand variation'}
+                          aria-expanded={isExpanded}
+                          onClick={() => toggleVariation(branchKey)}
+                        >
+                          {isExpanded ? '−' : '+'}
+                        </button>
+                      )}
+                    </span>
+                  )
+                }
+
+                return (
+                  <div className="move-pair analysis-variation-pair" key={turnStart}>
+                    <span className="move-number">{whiteMove ? `${moveNumber}.` : `${moveNumber}...`}</span>
+                    {renderMove(whiteMove, whiteIndex)}
+                    {renderMove(blackMove, blackIndex)}
+                  </div>
+                )
+              })}
+            </div>
+            {isExpanded && lastNode.children.length > 1 && (
+              <AnalysisVariationNodes
+                anchorPly={anchorPly}
+                nodes={lastNode.children}
+                path={linePath}
+                onResume={onResume}
+                expandedVariations={expandedVariations}
+                toggleVariation={toggleVariation}
+                activeVariationMoves={activeVariationMoves}
+              />
+            )}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
 export function ReviewPanel({ activeReviewTab, setActiveReviewTab, engine, moves, accuracy }: ReviewPanelProps) {
   const {
     game, depth, setDepth, visibleEngineLines, positionAnalyzing,
@@ -157,14 +269,26 @@ export function ReviewPanel({ activeReviewTab, setActiveReviewTab, engine, moves
     analysisProgress, loadingSavedAnalysis, reviewedDepth, savedAnalysisDepth,
     analysisStorageError, engineError, onAnalyzeFullGame, onStopAnalysis,
   } = engine
-  const { selectedPly, moveListRef, goToPly, evaluations, moveInsights } = moves
+  const {
+    selectedPly, moveListRef, goToPly, evaluations, moveInsights,
+    analysisVariations, onResumeAnalysisVariation,
+    expandedVariations, onToggleAnalysisVariation,
+  } = moves
   const { accuracySummary, navigateToGrade } = accuracy
-
+  const lastVariationAnchor = Object.entries(analysisVariations)
+    .filter(([, nodes]) => nodes.length > 0)
+    .reduce((lastAnchor, [anchor]) => Math.max(lastAnchor, Number(anchor)), -1)
+  const movePairCount = Math.max(
+    Math.ceil((game?.moves.length ?? 0) / 2),
+    Math.floor(lastVariationAnchor / 2) + 1,
+  )
   useEffect(() => {
     if (activeReviewTab !== 'moves') return
-    const selectedMove = moveListRef.current?.querySelector<HTMLElement>(`[data-ply="${selectedPly}"]`)
+    const selectedMove = exploration
+      ? moveListRef.current?.querySelector<HTMLElement>('.move-variation-move.selected')
+      : moveListRef.current?.querySelector<HTMLElement>(`[data-ply="${selectedPly}"]`)
     selectedMove?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
-  }, [activeReviewTab, moveListRef, selectedPly])
+  }, [activeReviewTab, exploration, moveListRef, selectedPly])
 
   return (
         <aside className="review-panel">
@@ -225,21 +349,34 @@ export function ReviewPanel({ activeReviewTab, setActiveReviewTab, engine, moves
               </button>
             ))}
           </nav>
-          {(analyzing || loadingSavedAnalysis || engineError || analysisStorageError) && (
+          {(analyzing || loadingSavedAnalysis || analysisProgress.total > 0 || engineError || analysisStorageError) && (
             <section className="review-analysis-status" aria-live="polite">
               {loadingSavedAnalysis && <span className="reviewed-depth">Checking for a saved local review…</span>}
-              {analyzing && (
+              {analysisProgress.total > 0 && (
                 <>
                   <div className="progress-copy">
-                    <span>Analyzing positions</span>
+                    <span>
+                      {analyzing
+                        ? 'Analyzing positions'
+                        : analysisProgress.done === analysisProgress.total && reviewedDepth !== null
+                          ? 'Analysis complete'
+                          : 'Analysis progress'}
+                    </span>
                     <span>{analysisProgress.done}/{analysisProgress.total}</span>
                   </div>
-                  <div className="progress-track">
+                  <div
+                    className="progress-track"
+                    role="progressbar"
+                    aria-label="Full game review completion"
+                    aria-valuemin={0}
+                    aria-valuemax={analysisProgress.total}
+                    aria-valuenow={analysisProgress.done}
+                  >
                     <span style={{ width: `${analysisProgress.total ? (analysisProgress.done / analysisProgress.total) * 100 : 0}%` }} />
                   </div>
-                  <button type="button" className="stop-button" onClick={onStopAnalysis}>Stop analysis</button>
                 </>
               )}
+              {analyzing && <button type="button" className="stop-button" onClick={onStopAnalysis}>Stop analysis</button>}
               {engineError && <p className="error-message" role="alert">{engineError}</p>}
               {analysisStorageError && <p className="error-message" role="alert">{analysisStorageError}</p>}
             </section>
@@ -407,42 +544,74 @@ export function ReviewPanel({ activeReviewTab, setActiveReviewTab, engine, moves
                 <span className="muted">{game ? `${Math.ceil(game.moves.length / 2)} moves` : 'No game loaded'}</span>
               </div>
               {game ? (
-                <div className="move-list" ref={moveListRef}>
-                  {Array.from({ length: Math.ceil(game.moves.length / 2) }, (_, turnIndex) => {
-                    const whiteMoveIndex = turnIndex * 2
-                    return (
-                      <div className="move-pair" key={`turn-${turnIndex + 1}`}>
-                        <span className="move-number">{turnIndex + 1}.</span>
-                        {[game.moves[whiteMoveIndex], game.moves[whiteMoveIndex + 1]].map((move, moveIndex) => {
-                          if (!move) {
-                            return <span className="move-pair-empty" key="black-empty" aria-hidden="true" />
-                          }
+                <>
+                  <div className="move-list" ref={moveListRef}>
+                    {Array.from({ length: movePairCount }, (_, turnIndex) => {
+                      const whiteMoveIndex = turnIndex * 2
+                      const whiteVariations = analysisVariations[whiteMoveIndex] ?? []
+                      const blackVariations = analysisVariations[whiteMoveIndex + 1] ?? []
+                      return (
+                        <Fragment key={`turn-${turnIndex + 1}`}>
+                          <div className="move-pair">
+                            <span className="move-number">{turnIndex + 1}.</span>
+                            {[game.moves[whiteMoveIndex], game.moves[whiteMoveIndex + 1]].map((move, moveIndex) => {
+                              if (!move) {
+                                return <span className="move-pair-empty" key="black-empty" aria-hidden="true" />
+                              }
 
-                          const ply = whiteMoveIndex + moveIndex + 1
-                          const side = move.color === 'w' ? 'White' : 'Black'
-                          return (
-                            <button
-                              type="button"
-                              className={`move-item ${selectedPly === ply ? 'selected' : ''}`}
-                              key={`${ply}-${move.san}`}
-                              data-ply={ply}
-                              title={moveInsights[ply] ? `${moveInsights[ply].grade} · ${moveInsights[ply].accuracy.toFixed(1)}% accuracy · ${moveInsights[ply].centipawnLoss} cp loss` : undefined}
-                              onClick={() => goToPly(ply)}
-                            >
-                              <span className="move-san" aria-label={`${side} ${move.san}`}>{move.san}</span>
-                              {moveInsights[ply] && (
-                                <span className={`grade-badge grade-${moveInsights[ply].grade.toLowerCase()}`}>
-                                  {GRADE_SYMBOLS[moveInsights[ply].grade]} {moveInsights[ply].grade}
-                                </span>
-                              )}
-                              <span className="move-evaluation">{formatEvaluation(evaluations[ply])}</span>
-                            </button>
-                          )
-                        })}
-                      </div>
-                    )
-                  })}
-                </div>
+                              const ply = whiteMoveIndex + moveIndex + 1
+                              const side = move.color === 'w' ? 'White' : 'Black'
+                              return (
+                                <button
+                                  type="button"
+                                  className={`move-item ${selectedPly === ply ? 'selected' : ''}`}
+                                  key={`${ply}-${move.san}`}
+                                  data-ply={ply}
+                                  title={moveInsights[ply] ? `${moveInsights[ply].grade} · ${moveInsights[ply].accuracy.toFixed(1)}% accuracy · ${moveInsights[ply].centipawnLoss} cp loss` : undefined}
+                                  onClick={() => goToPly(ply)}
+                                >
+                                  <span className="move-san" aria-label={`${side} ${move.san}`}>{move.san}</span>
+                                  {moveInsights[ply] && (
+                                    <span className={`grade-badge grade-${moveInsights[ply].grade.toLowerCase()}`}>
+                                      {GRADE_SYMBOLS[moveInsights[ply].grade]} {moveInsights[ply].grade}
+                                    </span>
+                                  )}
+                                  <span className="move-evaluation">{formatEvaluation(evaluations[ply])}</span>
+                                </button>
+                              )
+                            })}
+                          </div>
+                          {whiteVariations.length > 0 && (
+                            <div className="move-variation-section" aria-label={`Analysis branches from move ${turnIndex + 1} White`}>
+                              <AnalysisVariationNodes
+                                anchorPly={whiteMoveIndex}
+                                nodes={whiteVariations}
+                                path={[]}
+                                onResume={onResumeAnalysisVariation}
+                                expandedVariations={expandedVariations}
+                                toggleVariation={onToggleAnalysisVariation}
+                                activeVariationMoves={exploration?.moves ?? []}
+                              />
+                            </div>
+                          )}
+                          {blackVariations.length > 0 && (
+                            <div className="move-variation-section" aria-label={`Analysis branches from move ${turnIndex + 1} Black`}>
+                              <AnalysisVariationNodes
+                                anchorPly={whiteMoveIndex + 1}
+                                nodes={blackVariations}
+                                path={[]}
+                                onResume={onResumeAnalysisVariation}
+                                expandedVariations={expandedVariations}
+                                toggleVariation={onToggleAnalysisVariation}
+                                activeVariationMoves={exploration?.moves ?? []}
+                              />
+                            </div>
+                          )}
+                        </Fragment>
+                      )
+                    })}
+                  </div>
+                </>
               ) : (
                 <p className="empty-lines">Moves from your PGN will appear here.</p>
               )}

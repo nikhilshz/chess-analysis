@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { Chess, type Square } from 'chess.js'
+import { Chess, type Move, type Square } from 'chess.js'
 import type { Arrow, PromotionPiece } from 'chessiro-canvas'
 import { BoardPanel } from '../features/board/BoardPanel'
 import { PgnImportPanel } from '../features/game/PgnImportPanel'
@@ -17,7 +17,7 @@ import {
   loadSavedGameAnalysis,
   saveGameAnalysis,
 } from '../features/analysis/storage'
-import { parsePgn } from '../features/chess/game'
+import { addAnalysisVariationPath, parsePgn } from '../features/chess/game'
 import { HomeLanding } from '../features/home/HomeLanding'
 import { OpeningLibrary } from '../features/openings/OpeningLibrary'
 import { useOpeningCatalog } from '../features/openings/useOpeningCatalog'
@@ -27,6 +27,7 @@ import { getOpeningForMoves } from '../features/openings/catalog'
 import type {
   AppTheme,
   AppView,
+  AnalysisVariationNode,
   BoardOrientation,
   Evaluation,
   Exploration,
@@ -45,12 +46,36 @@ const SAMPLE_PGN = `[Event "Casual Game"]
 
 1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Be7 *`
 
+function getVariationExpansionKeys(
+  anchorPly: number,
+  moves: Move[],
+  roots: AnalysisVariationNode[],
+): Record<string, boolean> {
+  const expanded: Record<string, boolean> = {}
+  let nodes = roots
+  const path: Move[] = []
+
+  for (const move of moves) {
+    const node = nodes.find((candidate) => candidate.move.lan === move.lan)
+    if (!node) break
+    path.push(node.move)
+    expanded[`${anchorPly}:${path.map((item) => item.lan).join('.')}`] = true
+    nodes = node.children
+  }
+
+  if (moves.length && !Object.keys(expanded).length) {
+    expanded[`${anchorPly}:${moves[0].lan}`] = true
+  }
+
+  return expanded
+}
+
 function App() {
   const [pgn, setPgn] = useState(SAMPLE_PGN)
   const [game, setGame] = useState<ImportedGame | null>(null)
   const [selectedPly, setSelectedPly] = useState(0)
   const [error, setError] = useState('')
-  const [depth, setDepth] = useState(12)
+  const [depth, setDepth] = useState(10)
   const [evaluations, setEvaluations] = useState<Record<number, Evaluation>>({})
   const [liveEvaluations, setLiveEvaluations] = useState<Record<string, Evaluation>>({})
   const [analyzing, setAnalyzing] = useState(false)
@@ -61,7 +86,11 @@ function App() {
   const [analysisStorageError, setAnalysisStorageError] = useState('')
   const [loadingSavedAnalysis, setLoadingSavedAnalysis] = useState(false)
   const [analysisProgress, setAnalysisProgress] = useState({ done: 0, total: 0 })
+  const [automaticAnalysisPending, setAutomaticAnalysisPending] = useState(false)
+  const autoAnalyzeOnLoadRef = useRef(false)
   const [exploration, setExploration] = useState<Exploration | null>(null)
+  const [analysisVariations, setAnalysisVariations] = useState<Record<number, AnalysisVariationNode[]>>({})
+  const [expandedAnalysisVariations, setExpandedAnalysisVariations] = useState<Record<string, boolean>>({})
   const [explorationEvaluation, setExplorationEvaluation] = useState<Evaluation | null>(null)
   const [explorationEvaluations, setExplorationEvaluations] = useState<Record<string, Evaluation>>({})
   const [activeView, setActiveView] = useState<AppView>('home')
@@ -94,6 +123,7 @@ function App() {
   const reviewSync = useReviewSync()
   const moveListRef = useRef<HTMLDivElement | null>(null)
   const gradeCursorRef = useRef<Partial<Record<MoveGrade, number>>>({})
+  const analyzePositionsRef = useRef<((plies: number[]) => Promise<void>) | null>(null)
   const analysisLoadIdRef = useRef(0)
   const runIdRef = useRef(0)
 
@@ -110,6 +140,8 @@ function App() {
       setOpeningStudyActive(false)
       setActiveView('home')
       setExploration(null)
+      setAnalysisVariations({})
+      setExpandedAnalysisVariations({})
       setExplorationEvaluation(null)
     }
     window.addEventListener('popstate', handlePopState)
@@ -297,10 +329,17 @@ function App() {
   const whiteShare = currentEvaluation
     ? 100 / (1 + Math.exp(-0.004 * Math.max(-1000, Math.min(1000, evaluationAsCentipawns(currentEvaluation)))))
     : 50
+  const analysisProgressPercent = analysisProgress.total
+    ? Math.round((analysisProgress.done / analysisProgress.total) * 100)
+    : 0
+  const showFullGameAnalysisOverlay = analyzing
+    || (automaticAnalysisPending && reviewedDepth === null && engineStatus !== 'error')
 
   function stopAnalysis() {
     runIdRef.current += 1
     workerRef.current?.postMessage('stop')
+    autoAnalyzeOnLoadRef.current = false
+    setAutomaticAnalysisPending(false)
     setAnalyzing(false)
   }
 
@@ -316,7 +355,10 @@ function App() {
     setSavedAnalysisDepth(null)
     setAnalysisStorageError('')
     setLoadingSavedAnalysis(false)
+    autoAnalyzeOnLoadRef.current = false
+    setAutomaticAnalysisPending(false)
     setExploration(null)
+    setExpandedAnalysisVariations({})
     setExplorationEvaluation(null)
     setExplorationEvaluations({})
     setAnalysisProgress({ done: 0, total: 0 })
@@ -352,6 +394,12 @@ function App() {
         setLiveEvaluations({})
         setReviewedDepth(saved.depth)
         setSavedAnalysisDepth(saved.depth)
+        setAnalysisProgress({
+          done: importedGame.positions.length,
+          total: importedGame.positions.length,
+        })
+        autoAnalyzeOnLoadRef.current = false
+        setAutomaticAnalysisPending(false)
         setAnalysisStorageError('')
       })
       .catch((cause: unknown) => {
@@ -381,6 +429,11 @@ function App() {
       setOpeningStudyActive(false)
       setSelectedPly(0)
       resetAnalysisState()
+      if (parsed.moves.length) {
+        autoAnalyzeOnLoadRef.current = true
+        setAutomaticAnalysisPending(true)
+        setAnalysisProgress({ done: 0, total: parsed.positions.length })
+      }
       restoreSavedAnalysis(parsed)
       setError('')
     } catch (cause) {
@@ -392,6 +445,8 @@ function App() {
     const worker = workerRef.current
     if (!worker || engineStatus !== 'ready' || !game) return
 
+    autoAnalyzeOnLoadRef.current = false
+    setAutomaticAnalysisPending(false)
     const runId = ++runIdRef.current
     const analysisResults = { ...evaluations }
     setAnalyzing(true)
@@ -466,6 +521,24 @@ function App() {
     }
   }
 
+  analyzePositionsRef.current = analyzePositions
+
+  useEffect(() => {
+    if (!autoAnalyzeOnLoadRef.current || !game || !game.moves.length || loadingSavedAnalysis || analyzing) return
+    if (reviewedDepth !== null) {
+      autoAnalyzeOnLoadRef.current = false
+      return
+    }
+    if (engineStatus === 'loading') return
+    if (engineStatus === 'error') {
+      autoAnalyzeOnLoadRef.current = false
+      return
+    }
+
+    autoAnalyzeOnLoadRef.current = false
+    void analyzePositionsRef.current?.(game.positions.map((_, ply) => ply))
+  }, [game, loadingSavedAnalysis, analyzing, reviewedDepth, engineStatus])
+
   function handleBoardMove(from: string, to: string, promotion?: PromotionPiece): boolean {
     if (!game) return false
     const origin = exploration?.fen ?? currentFen
@@ -487,18 +560,49 @@ function App() {
       setEvaluations((current) => Object.fromEntries(Object.entries(current).filter(([ply]) => Number(ply) <= selectedPly)))
       setExplorationEvaluation(null)
       setReviewedDepth(null)
-      setActiveReviewTab('engine')
       return true
     }
 
+    if (!exploration && game.moves[selectedPly]?.lan === playedMove.lan) {
+      setSelectedPly(selectedPly + 1)
+      return true
+    }
+
+    const anchorPly = exploration?.anchorPly ?? selectedPly
+    const moves = [...(exploration?.moves ?? []), playedMove]
     setExploration({
       fen: nextPosition.fen(),
-      moves: [...(exploration?.moves ?? []), playedMove],
-      anchorPly: exploration?.anchorPly ?? selectedPly,
+      moves,
+      anchorPly,
     })
+    setAnalysisVariations((current) => ({
+      ...current,
+      [anchorPly]: addAnalysisVariationPath(current[anchorPly] ?? [], moves),
+    }))
+    setExpandedAnalysisVariations((current) => ({
+      ...current,
+      ...getVariationExpansionKeys(anchorPly, moves, analysisVariations[anchorPly] ?? []),
+    }))
     setExplorationEvaluation(null)
-    setActiveReviewTab('engine')
     return true
+  }
+
+  function resumeAnalysisVariation(anchorPly: number, moves: ImportedGame['moves']) {
+    if (!game) return
+    const fen = moves.at(-1)?.after ?? game.positions[anchorPly]
+    if (!fen) return
+
+    setSelectedPly(anchorPly)
+    setExploration({ anchorPly, moves, fen })
+    setExpandedAnalysisVariations((current) => ({
+      ...current,
+      ...getVariationExpansionKeys(anchorPly, moves, analysisVariations[anchorPly] ?? []),
+    }))
+    setExplorationEvaluation(explorationEvaluations[fen] ?? null)
+  }
+
+  function toggleAnalysisVariation(key: string) {
+    setExpandedAnalysisVariations((current) => ({ ...current, [key]: !current[key] }))
   }
 
   function handleSuggestedMove(move: string) {
@@ -657,9 +761,19 @@ function App() {
     if (exploration) {
       const remainingMoves = exploration.moves.slice(0, -1)
       if (remainingMoves.length === 0) {
+        setSelectedPly(exploration.anchorPly)
         setExploration(null)
+        setExpandedAnalysisVariations({})
       } else {
         setExploration({ ...exploration, fen: remainingMoves.at(-1)!.after, moves: remainingMoves })
+        setExpandedAnalysisVariations((current) => ({
+          ...current,
+          ...getVariationExpansionKeys(
+            exploration.anchorPly,
+            remainingMoves,
+            analysisVariations[exploration.anchorPly] ?? [],
+          ),
+        }))
       }
       setExplorationEvaluation(null)
       return
@@ -669,8 +783,35 @@ function App() {
 
   function handleNext() {
     if (exploration) {
-      setSelectedPly(Math.min(exploration.anchorPly + 1, game?.moves.length ?? 0))
+      let nextNodes = analysisVariations[exploration.anchorPly] ?? []
+      for (const move of exploration.moves) {
+        const node = nextNodes.find((candidate) => candidate.move.lan === move.lan)
+        if (!node) {
+          nextNodes = []
+          break
+        }
+        nextNodes = node.children
+      }
+
+      const nextMove = nextNodes[0]?.move
+      if (nextMove) {
+        const moves = [...exploration.moves, nextMove]
+        setExploration({ ...exploration, fen: nextMove.after, moves })
+        setExpandedAnalysisVariations((current) => ({
+          ...current,
+          ...getVariationExpansionKeys(
+            exploration.anchorPly,
+            moves,
+            analysisVariations[exploration.anchorPly] ?? [],
+          ),
+        }))
+        setExplorationEvaluation(explorationEvaluations[nextMove.after] ?? null)
+        return
+      }
+
+      setSelectedPly(Math.min(exploration.anchorPly + exploration.moves.length, game?.moves.length ?? 0))
       setExploration(null)
+      setExpandedAnalysisVariations({})
       setExplorationEvaluation(null)
       return
     }
@@ -680,23 +821,27 @@ function App() {
   function goToFirst() {
     setSelectedPly(0)
     setExploration(null)
+    setExpandedAnalysisVariations({})
     setExplorationEvaluation(null)
   }
 
   function goToLast() {
     setSelectedPly(game?.moves.length ?? 0)
     setExploration(null)
+    setExpandedAnalysisVariations({})
     setExplorationEvaluation(null)
   }
 
   function goToPly(ply: number) {
     setSelectedPly(ply)
     setExploration(null)
+    setExpandedAnalysisVariations({})
     setExplorationEvaluation(null)
   }
 
   return (
-    <main className="app-shell">
+    <>
+    <main className="app-shell" inert={showFullGameAnalysisOverlay}>
       <AppHeader
         activeView={activeView}
         engineStatus={engineStatus}
@@ -782,7 +927,11 @@ function App() {
           analysisArrows={analysisArrows}
           onBoardMove={handleBoardMove}
           onAnalyzeThisPosition={() => setActiveReviewTab('engine')}
-          onClearExploration={() => { setExploration(null); setExplorationEvaluation(null) }}
+          onClearExploration={() => {
+            setExploration(null)
+            setExpandedAnalysisVariations({})
+            setExplorationEvaluation(null)
+          }}
           onFlipBoard={() => setBoardOrientation((current) => current === 'white' ? 'black' : 'white')}
           onFirst={goToFirst}
           onLast={goToLast}
@@ -836,6 +985,10 @@ function App() {
             onPrevious: handlePrevious,
             evaluations,
             moveInsights,
+            analysisVariations,
+            onResumeAnalysisVariation: resumeAnalysisVariation,
+            expandedVariations: expandedAnalysisVariations,
+            onToggleAnalysisVariation: toggleAnalysisVariation,
           }}
           accuracy={{ game, whitePlayerName, blackPlayerName, accuracySummary, navigateToGrade }}
         />
@@ -860,6 +1013,43 @@ function App() {
         onClose={closeOpeningLibrary}
       />
     </main>
+    {showFullGameAnalysisOverlay && (
+      <div
+        className="full-game-analysis-overlay"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="full-game-analysis-title"
+        aria-describedby="full-game-analysis-description"
+      >
+        <section className="full-game-analysis-card">
+          <span className="full-game-analysis-spinner" aria-hidden="true" />
+          <p className="full-game-analysis-kicker">FULL GAME REVIEW</p>
+          <h1 id="full-game-analysis-title">ANALYZING</h1>
+          <p className="full-game-analysis-depth">Depth {depth}</p>
+          <p id="full-game-analysis-description" className="full-game-analysis-description">
+            Reviewing positions in your game
+          </p>
+          <div className="full-game-analysis-progress-copy">
+            <span>Positions analyzed</span>
+            <span>{analysisProgress.done}/{analysisProgress.total}</span>
+          </div>
+          <div
+            className="full-game-analysis-progress"
+            role="progressbar"
+            aria-label="Full game analysis progress"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={analysisProgressPercent}
+          >
+            <span style={{ width: `${analysisProgressPercent}%` }} />
+          </div>
+          <button type="button" className="stop-button" onClick={stopAnalysis} autoFocus>
+            Stop analysis
+          </button>
+        </section>
+      </div>
+    )}
+    </>
   )
 }
 

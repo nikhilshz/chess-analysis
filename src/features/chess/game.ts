@@ -1,5 +1,25 @@
 import { Chess } from 'chess.js'
-import type { ImportedGame } from './types'
+import type { AnalysisVariationNode, ImportedGame } from './types'
+
+export function addAnalysisVariationPath(
+  nodes: AnalysisVariationNode[],
+  moves: ImportedGame['moves'],
+): AnalysisVariationNode[] {
+  const [move, ...remainingMoves] = moves
+  if (!move) return nodes
+
+  const matchingNode = nodes.find((node) => node.move.lan === move.lan)
+  if (!matchingNode) {
+    return [...nodes, {
+      move,
+      children: addAnalysisVariationPath([], remainingMoves),
+    }]
+  }
+
+  return nodes.map((node) => node === matchingNode
+    ? { ...node, children: addAnalysisVariationPath(node.children, remainingMoves) }
+    : node)
+}
 
 export function parsePgn(pgn: string): ImportedGame {
   const chess = new Chess()

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { ChessiroCanvas, type Arrow, type PromotionPiece, type SquareLabel } from 'chessiro-canvas'
 import type { Move, Square } from 'chess.js'
 import { formatEvaluation } from '../analysis/scoring'
@@ -112,7 +112,7 @@ function BoardPlayer({
   clock,
   capturedPieces,
   position,
-  hidden = false,
+  actions,
 }: {
   name: string
   color: 'w' | 'b'
@@ -121,12 +121,11 @@ function BoardPlayer({
   clock: string | null
   capturedPieces: string[]
   position: 'top' | 'bottom'
-  hidden?: boolean
+  actions?: ReactNode
 }) {
   return (
     <div
-      className={`board-player board-player-${position} ${color === 'w' ? 'white-player' : 'black-player'}${hidden ? ' board-player-hidden' : ''}`}
-      aria-hidden={hidden}
+      className={`board-player board-player-${position} ${color === 'w' ? 'white-player' : 'black-player'}`}
     >
       <span className="board-player-avatar" aria-hidden="true">{color === 'w' ? '♙' : '♟'}</span>
       <div className="board-player-details">
@@ -141,7 +140,8 @@ function BoardPlayer({
           </span>
         )}
       </div>
-      {clock && (
+      {actions}
+      {!actions && clock && (
         <div className="board-player-clock" aria-label={`${color === 'w' ? 'White' : 'Black'} clock ${clock}`}>
           <span aria-hidden="true">◷</span>
           <strong>{clock}</strong>
@@ -254,10 +254,9 @@ export function BoardPanel({
         color={topPlayerColor}
         rating={getPlayerRating(game, topPlayerColor)}
         flag={getPlayerFlag(game, topPlayerColor)}
-        clock={getPlayerClock(game, topPlayerColor, selectedPly, exploration)}
+        clock={exploration ? null : getPlayerClock(game, topPlayerColor, selectedPly, exploration)}
         capturedPieces={getCapturedPieces(game, topPlayerColor, selectedPly, exploration)}
         position="top"
-        hidden={Boolean(exploration)}
       />
       <div className="board-with-evaluation">
         <div className="evaluation-column">
@@ -335,27 +334,25 @@ export function BoardPanel({
           </div>
         </div>
       </div>
-      {exploration && (
-        <div className="variation-actions" role="group" aria-label="Exploration actions">
-          <button type="button" className="variation-return-button" onClick={onClearExploration}>
-            Return To Real game
-          </button>
-          <button type="button" className="variation-analyze-button" onClick={onAnalyzeThisPosition}>
-            Analyze this position
-          </button>
-        </div>
-      )}
-      {!exploration && (
-        <BoardPlayer
-          name={bottomPlayerName}
-          color={bottomPlayerColor}
-          rating={getPlayerRating(game, bottomPlayerColor)}
-          flag={getPlayerFlag(game, bottomPlayerColor)}
-          clock={getPlayerClock(game, bottomPlayerColor, selectedPly, exploration)}
-          capturedPieces={getCapturedPieces(game, bottomPlayerColor, selectedPly, exploration)}
-          position="bottom"
-        />
-      )}
+      <BoardPlayer
+        name={bottomPlayerName}
+        color={bottomPlayerColor}
+        rating={getPlayerRating(game, bottomPlayerColor)}
+        flag={getPlayerFlag(game, bottomPlayerColor)}
+        clock={exploration ? null : getPlayerClock(game, bottomPlayerColor, selectedPly, exploration)}
+        capturedPieces={getCapturedPieces(game, bottomPlayerColor, selectedPly, exploration)}
+        position="bottom"
+        actions={exploration ? (
+          <div className="variation-actions board-player-actions" role="group" aria-label="Exploration actions">
+            <button type="button" className="variation-return-button" onClick={onClearExploration}>
+              Return To Real game
+            </button>
+            <button type="button" className="variation-analyze-button" onClick={onAnalyzeThisPosition}>
+              Analyze this position
+            </button>
+          </div>
+        ) : undefined}
+      />
 
     </div>
   )

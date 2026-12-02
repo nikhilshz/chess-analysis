@@ -48,6 +48,11 @@ export type Exploration = {
   anchorPly: number
 }
 
+export type AnalysisVariationNode = {
+  move: Move
+  children: AnalysisVariationNode[]
+}
+
 export type OpeningEntry = {
   eco: string
   name: string
